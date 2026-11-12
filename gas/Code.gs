@@ -692,6 +692,7 @@ function galleryEndpoint_(p) {
           name: name, url: url, mediaId: mid,
           format: str_(r[c['Format']]),
           week: str_(r[c['Weekly Challenge']]),
+          chal: str_(r[c['Challenge Entry']]) === 'YES',
           ts: r[c['Timestamp']] instanceof Date
             ? r[c['Timestamp']].toISOString() : str_(r[c['Timestamp']]),
           photo: photo,
@@ -711,6 +712,35 @@ function statsEndpoint_(p) {
   Object.keys(s.weeks.byWeek).forEach(function (w) {
     byWeek[w] = s.weeks.byWeek[w].map(publicPlayer_);
   });
+  /* ROUND 43 — the public per-week CHALLENGE entry lists: ONLY rows marked
+   * Challenge Entry = YES, deduped per player+media with the newest
+   * snapshot winning (an update replaces the entry, it never doubles it).
+   * The leaderboard's weekly tabs render from these — the weekly challenge
+   * is its own contest, not a week-tag filter over every post. Public-safe
+   * fields only (no email, manager, claimed or verified numbers). */
+  var chalByWeek = {};
+  var seenChal = {};
+  (s.rows || []).forEach(function (r) {
+    if (r.chalEntry !== 'YES') return;
+    var w = wkNumOfLabel_(r.week);
+    if (!w) return;
+    var key = normName_(r.name) + '|' + (r.mediaId || urlKey_(r.url));
+    if (seenChal[key]) return;               // newest snapshot already listed
+    seenChal[key] = true;
+    var list = chalByWeek[String(w)] || (chalByWeek[String(w)] = []);
+    list.push({ player: r.name, designation: '',
+                url: r.url || '', mediaId: r.mediaId || '',
+                format: r.format || '', ts: r.ts || '' });
+  });
+  var desigByName = {};
+  (s.players || []).forEach(function (pl) {
+    desigByName[normName_(pl.player)] = pl.designation || '';
+  });
+  Object.keys(chalByWeek).forEach(function (w) {
+    chalByWeek[w].forEach(function (e) {
+      e.designation = desigByName[normName_(e.player)] || '';
+    });
+  });
   return reply_(p, {
     ok: true,
     totalSubmissions: s.totalSubmissions,
@@ -722,7 +752,8 @@ function statsEndpoint_(p) {
       seasonStart: s.weeks.seasonStart,
       total: s.weeks.total,
       current: s.weeks.current,
-      byWeek: byWeek
+      byWeek: byWeek,
+      challenges: chalByWeek
     },
     awards: (s.awards || []).map(function (a) {
       return { week: a.week, player: a.name, points: a.points, note: a.note };
@@ -851,8 +882,14 @@ function checklinkEndpoint_(p) {
     var lastMine = mineRows[0] || null;
     /* the WEEK the content already serves — the newest own row may be an
      * untagged resubmission snapshot, so scan newest → oldest for the first
-     * week tag (a tag beats the clock: it marks what the post was FOR) */
+     * week tag (a tag beats the clock: it marks what the post was FOR).
+     * ROUND 43 — a row marked Challenge Entry = YES answers FIRST: the
+     * form's resubmission notice must speak of the CHALLENGE the content
+     * serves, not of a week tag riding an ordinary batch post. */
     var mineWeek = 0;
+    mineRows.forEach(function (r) {
+      if (!mineWeek && r.chalEntry === 'YES') mineWeek = wkNumOfLabel_(r.week);
+    });
     mineRows.forEach(function (r) {
       if (!mineWeek) mineWeek = wkNumOfLabel_(r.week);
     });
@@ -1260,6 +1297,12 @@ function collect_() {
       // same player; the payload exposes only the display fields.
       var tagged = wkNumOfLabel_(row.week);
       if (!tagged) return;                    // regular post — season only
+      // ROUND 43 — the weekly tabs mean the WEEKLY CHALLENGE, so only the
+      // row that IS the section-4 entry (Challenge Entry = YES) fills a W
+      // bucket. The week tag alone rides EVERY post of a challenge
+      // submission's batch — that is exactly how regular posts leaked into
+      // the weekly counts and previews ("not counting properly").
+      if (row.chalEntry !== 'YES') return;
       var bucket = wk[tagged] || (wk[tagged] = {});
       var wp = bucket[row.ikey] ||
         (bucket[row.ikey] = { player: row.name,

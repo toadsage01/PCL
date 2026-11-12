@@ -389,6 +389,9 @@
       generatedAt: data.generatedAt,
       weekWinners: weekWinners,
       wonBy: wonBy,
+      /* ROUND 43 — the per-week challenge entry lists (absent on old
+         backends → the W tab falls back to the legacy rollup) */
+      weekChallenges: weeks && weeks.challenges ? weeks.challenges : null,
       gallery: buildGallery(data.rows)   // old backends send no rows → {}
     };
   }
@@ -416,10 +419,40 @@
       });
     }
     var wKey = String(state.view);
-    var list = (d.weeks && d.weeks.byWeek && d.weeks.byWeek[wKey]) || [];
-    var gal = d.gallery || {};
     var winner = (d.weekWinners || {})[wKey] || null;
     var winnerKey = winner ? winner.key : "";
+    /* ROUND 43 — the W tab lists THE WEEKLY CHALLENGE ENTRIES, not every
+     * post that happened to carry the week tag. The payload now carries
+     * weeks.challenges (per-week section-4 entries, deduped per player,
+     * newest snapshot wins) — each entry IS the row: its own post preview,
+     * its own submission timestamp. A player with several uploads that week
+     * appears once, with the entry that counts; a player with none, not at
+     * all. Old backends send no challenges map → the legacy rollup path
+     * stays as the degradation. */
+    var chalList = d.weekChallenges && d.weekChallenges[wKey];
+    if (chalList && chalList.length) {
+      var desigOf = {};
+      ((d.weeks && d.weeks.byWeek && d.weeks.byWeek[wKey]) || []).forEach(
+        function (p) { desigOf[normKey(p.player)] = p.designation; });
+      var outC = chalList.map(function (e, si) {
+        return {
+          name: e.player,
+          designation: e.designation || desigOf[normKey(e.player)] || "",
+          won: normKey(e.player) === winnerKey,
+          post: galleryPost({ url: e.url, mediaId: e.mediaId,
+                              format: e.format, week: "", ts: e.ts }),
+          ts: String(e.ts || ""),
+          serverIndex: si
+        };
+      });
+      outC.sort(function (a, b) {
+        if (a.ts && b.ts && a.ts !== b.ts) return a.ts.localeCompare(b.ts);
+        return a.serverIndex - b.serverIndex;
+      });
+      return outC;
+    }
+    var list = (d.weeks && d.weeks.byWeek && d.weeks.byWeek[wKey]) || [];
+    var gal = d.gallery || {};
     var out = list.map(function (p, si) {
       var g = gal[normKey(p.player)];
       var post = null;

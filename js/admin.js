@@ -1005,7 +1005,18 @@
   function filteredRows() {
     var q = state.filters.q.toLowerCase();
     return state.rows.filter(function (r) {
-      if (state.filters.week !== "all" && String(r.weekNum) !== state.filters.week) return false;
+      /* ROUND 43 — picking a week means "show me that week's WEEKLY
+         CHALLENGE entries": only rows marked Challenge Entry = YES of that
+         week. The week tag alone rides every post of a challenge
+         submission's batch — the user has said repeatedly that weekly
+         challenges are their own contest, so a week filter that lists
+         ordinary posts is simply the wrong instrument. "All weeks" keeps
+         showing everything. */
+      if (state.filters.week !== "all" &&
+          (String(r.weekNum) !== state.filters.week ||
+           r.chalEntry !== "YES")) {
+        return false;
+      }
       if (state.filters.format !== "all" && r.format !== state.filters.format) return false;
       if (state.filters.type !== "all" && r.type !== state.filters.type) return false;
       if (state.filters.ctype !== "all") {
@@ -2313,15 +2324,46 @@
     gasPost(body)
       .then(function (out) {
         if (!out || out.ok === false) throw new Error((out && out.error) || "Gate write failed");
-        toast(scope === "season"
-          ? "Season submissions " + (open ? "OPEN" : "CLOSED")
-          : "Week " + body.week + " entries " + (open ? "OPEN" : "CLOSED"));
         /* optimistic local flip — the next sync confirms from the sheet */
         if (!state.gates) state.gates = { seasonOpen: true, weeks: {} };
         if (scope === "season") state.gates.seasonOpen = open;
         else {
           state.gates.weeks = state.gates.weeks || {};
           state.gates.weeks[String(body.week)] = open;
+        }
+        /* ROUND 43 — the week switch alone can NEVER make a past-deadline
+           week selectable on the entry form: the backend's allowedWeeks
+           demands reopen.week.N once the Tuesday 6:00 PM lock has passed.
+           That disagreement is exactly the "I opened the gate but the form
+           still hides the week" bug. Opening a past week therefore ALSO
+           writes the reopen, and closing one withdraws it — the switch and
+           the form can no longer disagree. A closed week-switch still wins
+           over a reopen, so the old contract is untouched. */
+        var follow = null;
+        if (scope === "week") {
+          var dlPassed = weekDeadlineOf(body.week) <= Date.now();
+          var wasReopened = !!(state.gates.reopen &&
+                               state.gates.reopen[String(body.week)]);
+          if (open && dlPassed) follow = true;
+          else if (!open && wasReopened) follow = false;
+        }
+        if (follow === null) {
+          toast(scope === "season"
+            ? "Season submissions " + (open ? "OPEN" : "CLOSED")
+            : "Week " + body.week + " entries " + (open ? "OPEN" : "CLOSED"));
+        } else {
+          return gasPost({ action: "setGate", adminKey: state.key,
+                           scope: "reopen", week: body.week, open: follow })
+            .then(function (out2) {
+              if (!out2 || out2.ok === false) {
+                throw new Error((out2 && out2.error) || "Reopen write failed");
+              }
+              state.gates.reopen = state.gates.reopen || {};
+              state.gates.reopen[String(body.week)] = follow;
+              toast("Week " + body.week + " entries " +
+                (open ? "OPEN — the week is REOPENED past its deadline, the form will offer it"
+                      : "CLOSED — the reopen is withdrawn too"));
+            });
         }
         renderGates();
       })

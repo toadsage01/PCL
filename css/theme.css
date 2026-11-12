@@ -1668,12 +1668,22 @@ button.pcl-board-link {
   display: grid;
   grid-template-columns: 84px 1fr 1fr;
   grid-template-areas:
+    "email email email"
     "photo desig name"
-    "photo manager email"
+    "photo manager manager"
     "cap   cap     cap";
   gap: 10px 16px;
   align-items: start;
 }
+/* ROUND 43 — email-first identity: the section opens with ONLY the work
+   email; the photo/name/desig/manager block (.pcl-ident) stays hidden
+   until the email resolves (app.js revealIdentity_ drops .is-locked). */
+.pcl-playergrid.is-locked {
+  grid-template-areas:
+    "email email email"
+    "cap   cap     cap";
+}
+.pcl-playergrid.is-locked .pcl-ident { display: none; }
 .pcl-photofield { grid-area: photo; margin: 0; position: relative; }
 .pcl-playergrid .pcl-field[data-field="fullName"] { grid-area: name; }
 .pcl-playergrid .pcl-field[data-field="playerDesig"] { grid-area: desig; }
@@ -2344,15 +2354,21 @@ html[data-pcl-theme="light"] .pcl-wk-pts { color: #a06e00; }
 
   /* photo avatar moves ABOVE the name fields, centred horizontally; the
      READY/alt caption line centres too (placed late in the file so it wins
-     over the base .pcl-playergrid) */
+     over the base .pcl-playergrid). ROUND 43 — the email leads on mobile
+     as well; the locked state shows only the email row. */
   .pcl-playergrid {
     grid-template-columns: 1fr;
     justify-items: center;
     grid-template-areas:
+      "email"
       "photo"
       "desig"
       "name"
       "manager"
+      "cap";
+  }
+  .pcl-playergrid.is-locked {
+    grid-template-areas:
       "email"
       "cap";
   }

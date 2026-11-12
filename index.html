@@ -30,7 +30,7 @@
 
   <!-- PCL custom form engine — no form framework. js/app.js renders the
        chips, post rows and lightbox into this markup. -->
-  <link rel="stylesheet" href="css/theme.css?v=20261104b" />
+  <link rel="stylesheet" href="css/theme.css?v=20261105a" />
 </head>
 <body>
   <!-- Arcade marquee: the PCL logo's native dark band, both themes.
@@ -73,13 +73,29 @@
              The dormant sign-in engine still lives in js/app.js; restore
              that section there to turn Google sign-in back on. -->
 
-      <!-- 1 · PLAYER DETAILS — the photo is a circular avatar INLINE with the
-             name fields, one row (mobile: avatar moves above them, centred).
-             READY/alt text share one small caption line under the row. -->
+      <!-- 1 · PLAYER DETAILS — ROUND 43: the WORK EMAIL leads the section.
+             It is the identity now: a registered email pulls the photo,
+             full name, designation and reporting manager from the ledger
+             into this section by itself; an unknown email reveals the
+             empty fields so a first-timer can fill them. The identity
+             fields carry pcl-ident and stay hidden (.is-locked on the
+             grid) until the email resolves — the app.js unlock lives in
+             revealIdentity_(). The photo is a circular avatar INLINE with
+             the name fields; READY/alt text share one caption line. -->
       <section class="pcl-panel">
         <h2 class="pcl-panel-title">1 &middot; Participant Details</h2>
-        <div class="pcl-playergrid">
-          <div class="pcl-field pcl-photofield" data-field="playerPhoto">
+        <div class="pcl-playergrid is-locked" id="playerGrid">
+          <div class="pcl-field" data-field="playerEmail">
+            <label class="pcl-label" for="playerEmail">Work email <span class="pcl-req-star">*</span></label>
+            <input class="pcl-input" id="playerEmail" name="playerEmail"
+                   type="email" placeholder="name@praper.in" autocomplete="email"
+                   spellcheck="false" />
+            <p class="pcl-hint" id="emailHint">We check this against the league
+              ledger — registered players get their photo and details back
+              automatically.</p>
+            <p class="pcl-err">Required</p>
+          </div>
+          <div class="pcl-field pcl-photofield pcl-ident" data-field="playerPhoto">
             <button type="button" class="pcl-photo-tile" id="photoBtn"
                     aria-label="Upload your player photo"
                     title="Upload your player photo">
@@ -109,7 +125,7 @@
             </button>
             <p class="pcl-err" id="photoErr">Upload your photo.</p>
           </div>
-          <div class="pcl-field" data-field="playerDesig">
+          <div class="pcl-field pcl-ident" data-field="playerDesig">
             <label class="pcl-label" for="playerDesig">Desg. <span class="pcl-req-star">*</span></label>
             <div class="pcl-acwrap">
               <input class="pcl-input" id="playerDesig" name="playerDesig"
@@ -121,7 +137,7 @@
             <p class="pcl-hint pcl-desig-hint">First time only — we reuse it on every entry.</p>
             <p class="pcl-err">Required</p>
           </div>
-          <div class="pcl-field" data-field="fullName">
+          <div class="pcl-field pcl-ident" data-field="fullName">
             <label class="pcl-label" for="fullName">Full name <span class="pcl-req-star">*</span></label>
             <div class="pcl-namewrap" id="nameWrap">
               <span class="pcl-desig-capsule" id="desigCapsule" hidden></span>
@@ -130,8 +146,8 @@
             </div>
             <p class="pcl-err">Required</p>
           </div>
-          <p class="pcl-namehint" id="pclNameHint" hidden></p>
-          <div class="pcl-field" data-field="reportingManager">
+          <p class="pcl-namehint pcl-ident" id="pclNameHint" hidden></p>
+          <div class="pcl-field pcl-ident" data-field="reportingManager">
             <label class="pcl-label" for="reportingManager">Reporting manager <span class="pcl-req-star">*</span></label>
             <div class="pcl-acwrap">
               <input class="pcl-input" id="reportingManager" name="reportingManager"
@@ -142,14 +158,7 @@
             </div>
             <p class="pcl-err">Required</p>
           </div>
-          <div class="pcl-field" data-field="playerEmail">
-            <label class="pcl-label" for="playerEmail">Work email <span class="pcl-req-star">*</span></label>
-            <input class="pcl-input" id="playerEmail" name="playerEmail"
-                   type="email" placeholder="name@praper.in" autocomplete="email"
-                   spellcheck="false" />
-            <p class="pcl-err">Required</p>
-          </div>
-          <p class="pcl-photo-caption"><span class="pcl-photostate" id="photoState"
+          <p class="pcl-photo-caption pcl-ident"><span class="pcl-photostate" id="photoState"
               hidden></span><span class="pcl-photo-alt" id="photoAlt" hidden></span></p>
         </div>
       </section>
@@ -188,7 +197,7 @@
       <section class="pcl-panel">
         <h2 class="pcl-panel-title">4 &middot; Weekly Challenge</h2>
         <div class="pcl-field" data-field="challengeWeek">
-          <label class="pcl-label" for="challengeWeek">Week</label>
+          <label class="pcl-label" for="challengeWeek">Week <span class="pcl-req-star" aria-hidden="true">*</span></label>
           <div class="pcl-weekrow">
             <div class="pcl-selectwrap">
               <select class="pcl-input pcl-select" id="challengeWeek">
@@ -312,6 +321,6 @@
   </div>
 
   <script src="js/gas-endpoint.js?v=20261027c"></script>
-  <script src="js/app.js?v=20261104b"></script>
+  <script src="js/app.js?v=20261105a"></script>
 </body>
 </html>

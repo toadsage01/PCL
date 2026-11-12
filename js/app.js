@@ -2632,7 +2632,13 @@
       hint.hidden = true;
     });
   }
-  try {
+  /* ROUND 43 — the boot stats fetch, extracted so it can RE-RUN: a page
+     restored from the back/forward cache (clicking the PCL logo back to
+     the form) skips boot entirely and would keep hours-old submission
+     gates, roster names and own-entry rows on screen. A bfcache restore
+     now re-asks the ledger; the JSONP cache-buster keeps Google's /exec
+     CDN from serving a stale answer on top of that. */
+  function loadStats() {
     jsonpGet({ action: "stats" }).then(function (out) {
       if (out && out.ok && Array.isArray(out.players)) {
         statNames = out.players.map(function (p) { return p.player; });
@@ -2660,9 +2666,17 @@
             ? out.gates.allowedWeeks.slice() : null
         };
         buildWeekOptions();
+        weekOwnCheck();                      // R43 — gates may move the pick
       }
     }).catch(function () { /* advisory only — offline is fine */ });
-  } catch (e) { /* advisory only */ }
+  }
+  try { loadStats(); } catch (e) { /* advisory only */ }
+  window.addEventListener("pageshow", function (ev) {
+    if (ev.persisted) {
+      try { loadStats(); } catch (e) { /* advisory only */ }
+      checkAllLinks_();                      // ownership verdicts may have moved
+    }
+  });
   manager.addEventListener("input", refreshPhoto);
   desig.addEventListener("input", function () {
     desigLocked = false;
@@ -2701,14 +2715,55 @@
      details by hand is never clobbered, and the next player on a shared
      browser starts from whatever they type the moment the email changes. */
   var emailPrefill = { asked: "", name: "", manager: "", desig: "" };
+  /* ROUND 43 — EMAIL-FIRST IDENTITY. The work email IS the identity now:
+     the section opens with just the email field (the photo/name/desig/
+     manager block ships locked, .is-locked on #playerGrid) and the email
+     resolves it. Registered → the ledger's newest row fills everything and
+     the photo on file shows — all inside this section. Unknown → the
+     fields reveal EMPTY so a first-timer types their details. Network
+     failure → reveal anyway; nobody is ever locked out of submitting
+     because a lookup did not answer. Once revealed the block STAYS
+     revealed for the session — typed work is never hidden away again. */
+  function revealIdentity_() {
+    var grid = $("playerGrid");
+    if (grid) grid.classList.remove("is-locked");
+  }
+  function identityLooksStarted() {
+    return !!(fullName.value.trim() || manager.value.trim() ||
+              desig.value.trim() || photoState.file ||
+              photoState.existing);
+  }
   function prefillFromEmail() {
     var em = playerEmail.value.trim().toLowerCase();
-    if (!em || em.indexOf("@") < 1 || !cfg.gasWebAppUrl) return;
+    if (!em || em.indexOf("@") < 1) return;
+    revealIdentity_();                       // resolving — show the fields now
+    if (!cfg.gasWebAppUrl) return;
     if (em === emailPrefill.asked) return;
     emailPrefill.asked = em;
     jsonpGet({ action: "playerPhoto", email: em })
       .then(function (out) {
-        if (!out || out.ok !== true || !out.name) return;   // unknown email — free typing
+        if (!out || out.ok !== true || !out.name) {
+          /* ROUND 43 — the email now points at someone NOT on file:
+             whatever the previous email's prefill left behind belongs to
+             that previous player — clear it so the first-timer starts
+             from empty fields (hand-typed values always stay). */
+          if (emailPrefill.name && normId(fullName.value) === emailPrefill.name) {
+            fullName.value = "";
+            fullName.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          if (emailPrefill.manager &&
+              manager.value.trim() === emailPrefill.manager) {
+            manager.value = "";
+          }
+          if (emailPrefill.desig &&
+              desig.value.trim() === emailPrefill.desig) {
+            desig.value = "";
+            desigLocked = false;
+            updateDesigCapsule();
+          }
+          emailPrefill.name = emailPrefill.manager = emailPrefill.desig = "";
+          return;                             // unknown email — free typing
+        }
         if (playerEmail.value.trim().toLowerCase() !== em) return;  // stale answer
         if (!fullName.value.trim() ||
             (emailPrefill.name && normId(fullName.value) === emailPrefill.name)) {
@@ -2736,9 +2791,16 @@
         refreshPhoto();
         weekOwnCheck();                     // identity may unlock the own-entry note
       })
-      .catch(function () { /* offline — fields stay as typed */ });
+      .catch(function () { /* offline — revealed fields stay as typed */ });
   }
   playerEmail.addEventListener("blur", prefillFromEmail);
+  playerEmail.addEventListener("change", prefillFromEmail);
+  /* a draft (or the photo IndexedDB leg) that lands with identity text on
+     it unlocks the section by itself — a returning half-typed form never
+     looks empty */
+  window.addEventListener("load", function () {
+    if (identityLooksStarted()) revealIdentity_();
+  });
   function jsonpGet(params) {
     return new Promise(function (resolve, reject) {
       var cb = "pclPhotoCb" + Date.now() + "_" + Math.floor(Math.random() * 1e5);
@@ -3095,22 +3157,13 @@
                takenBy: "", collabFor: "",
                ctype: p.ctype === "PERSONAL" ? "PERSONAL" : "PRAPER" };
     });
-    /* ROUND 42 — a restored not-entering pick is exactly the sticky-select
-       confusion the user reported: come back to the form and section 4
-       already says not-entering before anyone looked at it. Real week
-       labels still restore (that is the accidental-reload insurance); the
-       explicit not-entering pick NEVER does — every visit opens on the
-       "Select an option" placeholder. */
-    if (raw.week && raw.week !== "none") {   // only if that week is STILL open (options come from the clock)
-      for (var i = 0; i < week.options.length; i++) {
-        if (week.options[i].value === raw.week) {
-          week.value = raw.week;
-          fieldOf("challengeUrl").hidden = false;
-          fieldOf("additionalNotes").hidden = false;
-          break;
-        }
-      }
-    }
+    /* ROUND 43 — the week select NEVER restores from the draft, in any
+       shape. The R42 gate (skip only the not-entering pick) still left a
+       previously picked WEEK replaying on the next visit — the user has
+       now made the rule absolute: section 4 opens on "Select an option"
+       in every session, full stop. The typed challenge link/notes keep
+       their draft values; they simply wait until a week is picked. */
+    week.value = "";
     challengeUrl.value = String(raw.challengeUrl || "");
     notes.value = String(raw.notes || "");
     viewMode = raw.mode === "view" ? "view" : "edit";
@@ -3126,6 +3179,8 @@
     idbGet("photo").then(function (f) {
       if (f && f.content) {
         photoState.file = f;
+        photoState.fileOwner = normId(raw.fullName || "");
+        revealIdentity_();                 // a saved photo means a started identity
         photoState.fileOwner = normId(raw.fullName || "");
         refreshPhoto();
       }
@@ -3701,6 +3756,14 @@
   function looseUrlOk(v) {
     return /^https?:\/\//i.test(v) || (/^[\w-]+(\.[\w-]+)+/.test(v) && !/\s/.test(v));
   }
+  /* ROUND 43 — the form-side twin of the ledger's urlKey_: protocol, www,
+     query string and trailing slashes don't change a post's identity. */
+  function urlKeyLocal_(url) {
+    var s = String(url || "").trim();
+    if (!s) return "";
+    s = s.replace(/^https?:\/\//i, "").replace(/^www\./i, "").toLowerCase();
+    return s.split(/[?#]/)[0].replace(/\/+$/, "");
+  }
 
   function validate() {
     var first = null;          // element to scroll to (field el or post row el)
@@ -3769,6 +3832,22 @@
        the inline notice explains, the ingest refuses regardless. */
     if (weekChoice() && challengeUrl.value.trim() && chalState === "taken") {
       bad("challengeUrl", "Already uploaded by another player.");
+    }
+    /* ROUND 43 — a challenge entry is a REAL post: the Q4 link must also
+       sit among the committed Post Links, or the ingest finds no row to
+       mark Challenge Entry = YES and the entry silently drops out of the
+       weekly challenge accounting (the USE THIS LINK flow keeps working —
+       the amber notice already tells them a resubmission updates it, and
+       that resubmission carries the link as a post). */
+    if (weekChoice() && challengeUrl.value.trim()) {
+      var cKey = urlKeyLocal_(challengeUrl.value.trim());
+      var chalRidesPost = posts.some(function (p) {
+        return urlKeyLocal_(p.url) === cKey;
+      });
+      if (!chalRidesPost) {
+        bad("challengeUrl",
+            "Add this link to your Post Links above — a challenge entry rides a real post.");
+      }
     }
 
     /* if anything post-level failed, make sure the editable view is on
