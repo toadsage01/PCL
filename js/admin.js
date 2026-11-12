@@ -666,6 +666,7 @@
     log: [],             // audit catalogue (newest first)
     awards: [],          // weekly-challenge rewards (PCL-Awards)
     awardByWeek: {},     // week → { total, list:[{player,points,note}] }
+    awardValues: {},     // R44 — week → configured challenge award value
     pending: {},          // sheet row → {ocrCount?, crossCheck?, verifiedCount?, contentType?}
     pfps: null,           // ROUND 38 — [{name, slug, thumb, decision, updated, updatedBy}]
     filters: { q: "", week: "all", format: "all", status: "all", type: "all", ctype: "all" },
@@ -866,6 +867,10 @@
       slot.total += Number(a.points) || 0;
       slot.list.push({ player: a.player, points: a.points, note: a.note });
     });
+    /* ROUND 44 — the per-week challenge award value (old backends send
+       nothing → the SET chips stay in their set-me state) */
+    state.awardValues = (out.awardValues && typeof out.awardValues === "object")
+      ? out.awardValues : (state.awardValues || {});
     if (Array.isArray(out.log)) state.log = out.log;
     else if (MOCK) state.log = mockLog;
     renderAll();
@@ -2106,46 +2111,92 @@
         '</p><p class="pcl-card-num">' + fmt(c[1]) + "</p></div>";
     }).join("");
 
-    /* weekly windows */
-    var byWeek = {};
+    /* weekly windows — ROUND 44: every column is the WEEKLY CHALLENGE
+       only. R43 made the same cut on the leaderboard's W tabs and in the
+       FEED week filter; the reports table still counted every week-tagged
+       post (a challenge submission's whole batch), which is exactly the
+       "weekly challenge 1/2/3 participant count is wrong" report. Rows
+       marked Challenge Entry = YES are deduped per player+media (newest
+       snapshot wins — an update replaces, never doubles), then grouped by
+       the week the entry was FOR. */
+    var chalRows = {};
+    var chalSeen = {};
     state.rows.forEach(function (r) {
+      if (r.chalEntry !== "YES") return;
       var w = r.weekNum || 0;
       if (!w) return;
-      var bw = byWeek[w] = byWeek[w] || { posts: 0, pts: 0, ver: 0, players: {}, lead: null };
-      bw.posts++;
-      bw.pts += Number(r.projected) || 0;
-      var d = displayOf(r);
-      var vpts = d.verified !== "" ? Math.ceil(d.verified * (Number(r.mult) || 1))
-                                   : (Number(r.verifiedPoints) || 0);
-      bw.ver += vpts;
-      var pts = vpts || (Number(r.projected) || 0);
-      if (!bw.players[r.name]) bw.players[r.name] = 0;
-      bw.players[r.name] += pts;
-      if (!bw.lead || pts > bw.lead.pts) bw.lead = { name: r.name, pts: pts };
+      var key = String(r.name).trim().toLowerCase() + "|" +
+        (r.mediaId || r.url || r.row);
+      if (chalSeen[key]) return;              // newest snapshot already kept
+      chalSeen[key] = true;
+      (chalRows[w] = chalRows[w] || []).push(r);
     });
+    function platLabel(fmtStr) {
+      var f = String(fmtStr || "").toLowerCase();
+      if (f.indexOf("yt") === 0) return "YouTube";
+      if (f.indexOf("ig") === 0) return "Instagram";
+      if (f.indexOf("li") === 0) return "LinkedIn";
+      return "Web";
+    }
+    var byWeek = {};
+    Object.keys(chalRows).forEach(function (w) {
+      var b = byWeek[w] = { entries: 0, pts: 0, ver: 0, players: {},
+                            lead: null, plat: {} };
+      chalRows[w].forEach(function (r) {
+        b.entries++;
+        b.pts += Number(r.projected) || 0;
+        var d = displayOf(r);
+        var vpts = d.verified !== "" ? Math.ceil(d.verified * (Number(r.mult) || 1))
+                                     : (Number(r.verifiedPoints) || 0);
+        b.ver += vpts;
+        var pts = vpts || (Number(r.projected) || 0);
+        if (!b.players[r.name]) b.players[r.name] = 0;
+        b.players[r.name] += pts;
+        if (!b.lead || pts > b.lead.pts) b.lead = { name: r.name, pts: pts };
+        var pl = platLabel(r.format);
+        b.plat[pl] = (b.plat[pl] || 0) + 1;
+      });
+    });
+    function platLeader(b) {
+      if (!b) return null;
+      var best = null;
+      Object.keys(b.plat).forEach(function (k) {
+        if (!best || b.plat[k] > b.plat[best]) best = k;
+      });
+      return best ? { name: best, count: b.plat[best] } : null;
+    }
 
     var wRows = "";
     for (var w = 1; w <= WEEKS; w++) {
       var win = weekWindow(w);
       var b = byWeek[w];
       var aw = state.awardByWeek[w];
+      var aval = state.awardValues ? state.awardValues[w] : 0;
       var windowTxt = fmtDay(win.a.toISOString()) + " → " + fmtDay(win.b.toISOString());
       var live = win.b.getTime() > Date.now();
+      var pl = platLeader(b);
       wRows += "<tr" + (b && b.lead ? "" : ' class="pcl-muted-row"') + ">" +
         "<td>W" + w + " · " + esc(WEEK_THEMES[w]) + (live ? ' <span class="pcl-tag">LIVE</span>' : "") + "</td>" +
         '<td class="pcl-muted-cell">' + windowTxt + "</td>" +
-        '<td class="num">' + (b ? b.posts : "–") + "</td>" +
+        '<td class="num">' + (b ? b.entries : "–") + "</td>" +
         '<td class="num">' + (b ? Object.keys(b.players).length : "–") + "</td>" +
         '<td class="num">' + (b ? fmt(b.pts) : "–") + "</td>" +
         '<td class="num">' + (b ? fmt(b.ver) : "–") + "</td>" +
         "<td>" + (b && b.lead ? esc(b.lead.name) + ' <span class="pcl-muted-cell">(' + fmt(b.lead.pts) + ")</span>" : "–") + "</td>" +
+        "<td>" + (pl ? esc(pl.name) + ' <span class="pcl-muted-cell">(' + pl.count + ")</span>" : "–") + "</td>" +
         '<td><div class="pcl-award">' +
-          '<span class="pcl-award-total" title="awarded challenge points for this week">' +
-            (aw ? "+" + fmt(aw.total) : "+0") + "</span>" +
+          '<span class="pcl-award-total' + (aval ? " is-val" : "") +
+            '" title="the week\'s challenge award value (rulebook scale 6000–12000)">' +
+            (aval ? "+" + fmt(aval) : 'SET VALUE') + "</span>" +
+          '<button type="button" class="pcl-award-btn pcl-award-setbtn" data-act="awardval" data-week="' + w +
+            '" title="Set the challenge award value for week ' + w + '">SET</button>' +
+          '<span class="pcl-award-given" title="awarded challenge points so far this week">' +
+            "+" + fmt(aw ? aw.total : 0) + "</span>" +
           '<input class="pcl-award-name" data-aw="' + w + '" placeholder="player" ' +
             'list="pclAwardNames" aria-label="Award player for week ' + w + '" />' +
           '<input class="pcl-award-pts" data-aw="' + w + '" type="number" min="1" ' +
-            'placeholder="pts" aria-label="Award points for week ' + w + '" />' +
+            'placeholder="pts" aria-label="Award points for week ' + w + '" ' +
+            'value="' + (aval ? aval : "") + '" />' +
           '<button type="button" class="pcl-award-btn" data-act="award" data-week="' + w +
             '">GIVE</button>' +
           "</div></td>" +
@@ -2158,9 +2209,9 @@
       }).join("");
     }
     $("weekTable").innerHTML = "<thead><tr>" +
-      "<th>WEEK</th><th>WINDOW (IST)</th><th class='num'>POSTS</th><th class='num'>PLAYERS</th>" +
+      "<th>WEEK</th><th>WINDOW (IST)</th><th class='num'>ENTRIES</th><th class='num'>PLAYERS</th>" +
       "<th class='num'>PROJECTED</th><th class='num'>VERIFIED</th><th>LEADER</th>" +
-      "<th>CHALLENGE AWARD</th>" +
+      "<th>PLATFORM</th><th>CHALLENGE AWARD</th>" +
       "</tr></thead><tbody>" + wRows + "</tbody>";
     /* the per-player roster now lives in its own PLAYERS tab (tab 2) —
        reports stays season-level: cards + weekly windows */
@@ -2199,6 +2250,45 @@
         btn.disabled = false;
         btn.textContent = "GIVE";
       });
+  });
+
+  /* ROUND 44 — SET the week's CHALLENGE AWARD VALUE. One write per week,
+     persisted server-side (Script Properties, the gates' store); the chip
+     shows it and the GIVE box pre-fills from it — the "+0 placeholder"
+     era is over. 0 (or an empty answer) clears the value. */
+  $("weekTable").addEventListener("click", function (ev) {
+    var setBtn = ev.target.closest ?
+      ev.target.closest('[data-act="awardval"]') : null;
+    if (!setBtn) return;
+    var w = Number(setBtn.getAttribute("data-week"));
+    var cur = state.awardValues && state.awardValues[w] ? state.awardValues[w] : "";
+    var ans = window.prompt(
+      "Week " + w + " challenge award value (points).\n" +
+      "Rulebook scale: 6000–12000 for the week's winner. 0 clears it.",
+      cur || "");
+    if (ans === null) return;                 // cancelled
+    var val = Math.ceil(Number(String(ans).replace(/[^\d.]/g, "")));
+    if (isNaN(val) || val < 0) {
+      toast("Enter 0 or a positive number", true);
+      return;
+    }
+    setBtn.disabled = true;
+    gasPost({ action: "setAwardValue", adminKey: state.key, week: w, value: val })
+      .then(function (out) {
+        if (!out || out.ok === false) {
+          throw new Error((out && out.error) || "Award value write failed");
+        }
+        state.awardValues = (out.awardValues && typeof out.awardValues === "object")
+          ? out.awardValues : (state.awardValues || {});
+        if (out.awardValues) state.awardValues = out.awardValues;
+        toast("Week " + w + " award value " +
+          (val > 0 ? "= +" + fmt(val) : "cleared"));
+        renderReports();
+      })
+      .catch(function (err) {
+        toast(err.message || "Award value write failed", true);
+      })
+      .finally(function () { setBtn.disabled = false; });
   });
 
   /* ============================================================================

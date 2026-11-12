@@ -2788,6 +2788,17 @@
           desigOwner = normId(fullName.value);
           updateDesigCapsule();
         }
+        /* ROUND 44 — the EMAIL alone confirms the identity: the verified
+           tick and the photo on file land from the email leg itself
+           (playerLookupByEmail_ carries both), before any name lookup
+           could run. R43 left out.verified / out.url unconsumed, so
+           "confirming the identity by just email id" never showed. */
+        if (out.url) {
+          photoState.existing = { url: out.url, thumb: out.thumb || out.url };
+          photoState.matchedName = normId(out.name);
+          clearFieldErr("playerPhoto");
+        }
+        photoState.verified = !!out.verified;
         refreshPhoto();
         weekOwnCheck();                     // identity may unlock the own-entry note
       })
@@ -2795,6 +2806,21 @@
   }
   playerEmail.addEventListener("blur", prefillFromEmail);
   playerEmail.addEventListener("change", prefillFromEmail);
+  /* ROUND 44 — TYPING IS ENOUGH. R43 resolved the identity on blur only,
+     so the fields sat invisible/empty until the player happened to click
+     away ("still not auto filling just after getting the email id"). Now
+     a pause of ~700ms on a plausibly-complete address reveals the block
+     and runs the same lookup — no blur, no tab-away. */
+  var emailTypeTimer = 0;
+  playerEmail.addEventListener("input", function () {
+    window.clearTimeout(emailTypeTimer);
+    var v = playerEmail.value.trim().toLowerCase();
+    if (!v || v.indexOf("@") < 1 || v.indexOf(".") < 0) return;
+    emailTypeTimer = window.setTimeout(function () {
+      revealIdentity_();
+      prefillFromEmail();
+    }, 700);
+  });
   /* a draft (or the photo IndexedDB leg) that lands with identity text on
      it unlocks the section by itself — a returning half-typed form never
      looks empty */
@@ -3833,16 +3859,22 @@
     if (weekChoice() && challengeUrl.value.trim() && chalState === "taken") {
       bad("challengeUrl", "Already uploaded by another player.");
     }
-    /* ROUND 43 — a challenge entry is a REAL post: the Q4 link must also
-       sit among the committed Post Links, or the ingest finds no row to
-       mark Challenge Entry = YES and the entry silently drops out of the
-       weekly challenge accounting (the USE THIS LINK flow keeps working —
-       the amber notice already tells them a resubmission updates it, and
-       that resubmission carries the link as a post). */
+    /* ROUND 44 — MEDIA-AWARE ride check. R43 compared raw URL text, which
+       refused the canonical YouTube pair: youtu.be/3uOjMxAearl in Q4 vs
+       youtube.com/watch?v=3uOjMxAearl committed in section 2 are ONE
+       video, but as text they never match — the submit died with a
+       scroll and no visible reason. The media ID speaks first now
+       (classifyUrl extracts yt_/ig_ ids exactly like the ledger's
+       ingest); the urlKey twin is only the fallback when either side
+       has no id. */
     if (weekChoice() && challengeUrl.value.trim()) {
-      var cKey = urlKeyLocal_(challengeUrl.value.trim());
+      var chalParsed = classifyUrl(challengeUrl.value.trim());
+      var chalMid = chalParsed && chalParsed.ok
+        ? String(chalParsed.mediaId || "") : "";
+      var chalUrlKey = urlKeyLocal_(challengeUrl.value.trim());
       var chalRidesPost = posts.some(function (p) {
-        return urlKeyLocal_(p.url) === cKey;
+        if (chalMid && p.mediaId) return p.mediaId === chalMid;
+        return urlKeyLocal_(p.url) === chalUrlKey;
       });
       if (!chalRidesPost) {
         bad("challengeUrl",
@@ -4083,9 +4115,27 @@
     posts.forEach(function (p) {
       p.errViews = false; p.errShotMsg = ""; p.errCollab = false;
     });
+    hideSubmitNote();
 
     var firstBad = validate();
     if (firstBad) {
+      /* ROUND 44 — a failed submit must NEVER look like "nothing happened"
+         (the report: "it just scrolls up a little and that's it"). Three
+         guarantees, in order: a failing field that hides inside the
+         locked identity block reveals the block first; a summary line
+         above the Submit button names every section that needs attention;
+         only then do the scroll and the focus land on the first
+         offender, whose own red message is already showing. */
+      var grid = $("playerGrid");
+      var idents = ["fullName", "reportingManager", "playerDesig", "playerPhoto"];
+      if (grid && grid.classList.contains("is-locked") &&
+          idents.some(function (n) {
+            var f = fieldOf(n);
+            return f && !f.querySelector(".pcl-err").hidden;
+          })) {
+        revealIdentity_();
+      }
+      showSubmitNote();
       firstBad.scrollIntoView({ behavior: "smooth", block: "center" });
       var inp = firstBad.querySelector ? firstBad.querySelector("input, select") : null;
       if (inp) inp.focus({ preventScroll: true });
@@ -4093,6 +4143,35 @@
     }
     sendPayload(buildPayload());
   });
+
+  /* ROUND 44 — the submit summary: every section holding a visible red
+     message, named above the button. "Scrolled and died" cannot happen
+     again without the reason being on screen. */
+  function showSubmitNote() {
+    var note = $("pclSubmitNote");
+    if (!note) return;
+    var sections = {};
+    Array.prototype.forEach.call(form.querySelectorAll(".pcl-err"),
+      function (el) {
+        if (el.hidden || !el.textContent.trim()) return;
+        var panel = el.closest(".pcl-panel");
+        var title = panel
+          ? panel.querySelector(".pcl-panel-title").textContent.trim()
+          : "the form";
+        sections[title] = (sections[title] || 0) + 1;
+      });
+    var keys = Object.keys(sections);
+    if (!keys.length) { note.hidden = true; return; }
+    note.innerHTML = "<b>NOT SUBMITTED</b> — " +
+      (keys.length === 1 ? "1 section needs" : keys.length + " sections need") +
+      " attention: " + keys.map(esc).join(" · ") +
+      ". Fix the red marks and submit again.";
+    note.hidden = false;
+  }
+  function hideSubmitNote() {
+    var note = $("pclSubmitNote");
+    if (note) note.hidden = true;
+  }
 
   /* ---------- boot: bring back any surviving draft ---------- */
   /* a legacy sign-in chip (Google or the old email fallback) seeds the
@@ -4108,6 +4187,43 @@
   }
   restoreDraft();
   lastInputSnap = snapLinks();
+
+  /* ---------- ROUND 44 · the CHEER RAILS ----------
+     Moving sticker/meme sprites in the empty gutters either side of the
+     form box — a random pick per visit, each with its own size, tilt,
+     speed and phase so the two rails never look copy-pasted. Pure CSS
+     animation (no video files, no network); the CSS hides the rails
+     under 1180px and freezes them under prefers-reduced-motion. */
+  (function () {
+    var cheer = document.querySelector(".pcl-cheer");
+    if (!cheer) return;
+    var POOL = ["\uD83D\uDC31", "\uD83D\uDE39", "\uD83D\uDD25", "\uD83C\uDFC6",
+                "\uD83C\uDF7F", "\uD83D\uDCF8", "\u2B50", "\uD83D\uDC85",
+                "\uD83D\uDEB6", "\uD83C\uDFAC", "\uD83D\uDE0E", "\uD83D\uDC51"];
+    Array.prototype.forEach.call(
+      cheer.querySelectorAll(".pcl-cheer-rail"), function (rail) {
+        var prev = "";
+        for (var i = 0; i < 6; i++) {
+          var s = document.createElement("span");
+          s.className = "pcl-cheer-sticker " +
+            (Math.random() < 0.5 ? "pcl-cheer-sticker--bob"
+                                 : "pcl-cheer-sticker--sway");
+          var pick = POOL[Math.floor(Math.random() * POOL.length)];
+          if (pick === prev) {                  // no two neighbours alike
+            pick = POOL[(POOL.indexOf(pick) + 1) % POOL.length];
+          }
+          prev = pick;
+          s.textContent = pick;
+          s.style.top = (6 + Math.random() * 88).toFixed(1) + "%";
+          s.style.left = (Math.random() * 26).toFixed(1) + "px";
+          s.style.fontSize = (24 + Math.random() * 16).toFixed(0) + "px";
+          s.style.setProperty("--rot", ((Math.random() * 24) - 12).toFixed(1) + "deg");
+          s.style.setProperty("--dur", (3.6 + Math.random() * 3.4).toFixed(2) + "s");
+          s.style.setProperty("--delay", (-Math.random() * 6).toFixed(2) + "s");
+          rail.appendChild(s);
+        }
+      });
+  })();
 
   /* ---------- logo = back to the form, content intact ----------
      From the other portals the header already links to index.html and the

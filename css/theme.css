@@ -462,6 +462,54 @@ html[data-pcl-theme="dark"] .pcl-toggle .pcl-px-moon { display: none; }
   padding: 22px 20px 34px;
 }
 
+/* ---- ROUND 44 · CHEER RAILS — moving stickers/memes on the form box's
+   side edges. Pure CSS (no video files, no network), a random pick per
+   visit from app.js; pointer-transparent so nothing is ever blocked;
+   hidden under 1180px where the gutters disappear; fully static when the
+   player prefers reduced motion. --------------------------------------- */
+.pcl-cheer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+}
+.pcl-cheer-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 64px;
+}
+.pcl-cheer-rail[data-side="left"] { left: -86px; }
+.pcl-cheer-rail[data-side="right"] { right: -86px; }
+.pcl-cheer-sticker {
+  position: absolute;
+  font-size: 30px;
+  line-height: 1;
+  opacity: 0.9;
+  filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.22));
+  will-change: transform;
+}
+.pcl-cheer-sticker--bob {
+  animation: pclCheerBob var(--dur, 5s) ease-in-out var(--delay, 0s) infinite;
+}
+.pcl-cheer-sticker--sway {
+  animation: pclCheerSway var(--dur, 6s) ease-in-out var(--delay, 0s) infinite;
+}
+@keyframes pclCheerBob {
+  0%, 100% { transform: translateY(0) rotate(var(--rot, 0deg)); }
+  50% { transform: translateY(-16px) rotate(calc(var(--rot, 0deg) * -1)); }
+}
+@keyframes pclCheerSway {
+  0%, 100% { transform: translateX(0) rotate(var(--rot, 0deg)); }
+  50% { transform: translateX(10px) rotate(calc(var(--rot, 0deg) + 7deg)); }
+}
+@media (max-width: 1180px) {
+  .pcl-cheer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pcl-cheer-sticker { animation: none; }
+}
+
 /* ---- Footer ------------------------------------------------------------------- */
 .pcl-footer {
   max-width: 820px;
@@ -1244,6 +1292,22 @@ html[data-pcl-theme="dark"] .pcl-sugchip { box-shadow: 3px 3px 0 rgba(0, 0, 0, 0
   align-items: center;
   gap: 14px;
   margin: 28px 0 8px;
+}
+/* ROUND 44 — the failed-submit summary: never a silent scroll again */
+.pcl-submitbar .pcl-submitnote {
+  flex-basis: 100%;
+  margin: 0 0 -4px;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  border: 2px solid #c0182f;
+  background: rgba(192, 24, 47, 0.08);
+  color: #8e1223;
+}
+html[data-pcl-theme="dark"] .pcl-submitbar .pcl-submitnote {
+  border-color: #ff5a70;
+  background: rgba(255, 90, 112, 0.1);
+  color: #ffb3bd;
 }
 .pcl-btn--primary {
   display: inline-flex;

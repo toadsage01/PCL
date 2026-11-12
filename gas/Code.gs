@@ -289,6 +289,7 @@ function doPostLocked_(e) {
     if (payload && payload.action === 'adminLogin') return adminLogin_(payload);
     if (payload && payload.action === 'syncNow') return syncNow_(payload);
     if (payload && payload.action === 'awardChallenge') return awardChallenge_(payload);
+    if (payload && payload.action === 'setAwardValue') return setAwardValue_(payload);
     if (payload && payload.action === 'setGate') return setGate_(payload);
     if (payload && payload.action === 'repairMediaIds') return repairMediaIds_(payload);
     if (payload && payload.action === 'listPfps') return listPfps_(payload);
@@ -782,7 +783,8 @@ function ledgerEndpoint_(p) {
     players: s.players,
     rows: s.rows,
     log: recentLog_(150),
-    gates: s.gates            // submission switches → the SUBMISSIONS panel
+    gates: s.gates,           // submission switches → the SUBMISSIONS panel
+    awardValues: readAwardValues_()   // R44 — the per-week challenge award value
   });
 }
 
@@ -977,6 +979,47 @@ function awardChallenge_(payload) {
             'W' + week + ' · ' + name + ' · +' + points,
             note || 'weekly challenge reward');
   return json_({ ok: true, awarded: { week: week, name: name, points: points } });
+}
+
+/** ROUND 44 — the per-week CHALLENGE AWARD VALUE: the announced prize the
+ *  Control Room's Weekly Windows table shows and the GIVE flow pre-fills.
+ *  Stored in Script Properties as award.value.week.<n> (the same store the
+ *  submission gates use), so it survives and every console reads the same
+ *  number. Rulebook §4 scale: 6000–12000 points for the week's winner —
+ *  the value itself is the league's call, never a hard-coded guess. */
+function readAwardValues_() {
+  var props = PropertiesService.getScriptProperties();
+  var out = {};
+  for (var w = 1; w <= LEAGUE_WEEKS; w++) {
+    var v = Number(props.getProperty('award.value.week.' + w));
+    if (v > 0) out[String(w)] = Math.ceil(v);
+  }
+  return out;
+}
+
+/** Admin POST action — {action:'setAwardValue', adminKey, week, value}. */
+function setAwardValue_(payload) {
+  var err = checkAdmin_(payload.adminKey);
+  if (err) return json_({ ok: false, error: err });
+  var week = Number(payload.week);
+  var value = Math.ceil(Number(payload.value));
+  if (!(week >= 1 && week <= LEAGUE_WEEKS)) {
+    return json_({ ok: false, error: 'Week must be 1-' + LEAGUE_WEEKS });
+  }
+  if (isNaN(value) || value < 0) {
+    return json_({ ok: false, error: 'Value must be 0 or a positive number' });
+  }
+  var props = PropertiesService.getScriptProperties();
+  if (value > 0) {
+    props.setProperty('award.value.week.' + week, String(value));
+  } else {
+    props.deleteProperty('award.value.week.' + week);   // 0 clears it
+  }
+  logAdmin_(operatorOf_(payload) || 'console', 'AWARD-VALUE',
+            'W' + week + ' · value ' + (value > 0 ? '+' + value : 'cleared'),
+            'weekly challenge award value');
+  return json_({ ok: true, week: week, value: value,
+                 awardValues: readAwardValues_() });
 }
 
 /** ---------- SHEET LAYOUT: review-first reorder (one-shot) ---------- */

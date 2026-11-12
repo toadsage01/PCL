@@ -1064,6 +1064,18 @@ html:not([data-pcl-font="og"]) .pcl-board-chip { font-weight: 600; }
   font-family: var(--pcl-font-display, inherit); font-size: 12px; font-weight: 700;
   color: #1d9e57; white-space: nowrap; min-width: 52px;
 }
+/* ROUND 44 — the week's challenge award VALUE (SET chip) vs the given sum */
+.pcl-award-total.is-val { color: #c47a00; }
+html[data-pcl-theme="dark"] .pcl-award-total.is-val { color: #ffb340; }
+.pcl-award-total:not(.is-val) {
+  color: #7a6a3a; border-bottom: 1px dashed currentColor; cursor: default;
+}
+.pcl-award-setbtn { background: transparent; color: var(--pcl-primary, #1a1b20); }
+html[data-pcl-theme="dark"] .pcl-award-setbtn { color: #ffcf7d; border-color: #ffcf7d; }
+.pcl-award-given {
+  font-family: var(--pcl-font-display, inherit); font-size: 11px; font-weight: 700;
+  color: #1d9e57; white-space: nowrap;
+}
 .pcl-award input {
   width: 120px; padding: 6px 8px; font-size: 12px; font-family: inherit;
   border: 1.5px solid var(--pcl-line-soft, #c9ccd4); border-radius: 6px;

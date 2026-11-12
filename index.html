@@ -30,7 +30,7 @@
 
   <!-- PCL custom form engine — no form framework. js/app.js renders the
        chips, post rows and lightbox into this markup. -->
-  <link rel="stylesheet" href="css/theme.css?v=20261105a" />
+  <link rel="stylesheet" href="css/theme.css?v=20261105b" />
 </head>
 <body>
   <!-- Arcade marquee: the PCL logo's native dark band, both themes.
@@ -64,6 +64,14 @@
   </div>
 
   <main class="pcl-main">
+    <!-- ROUND 44 — the CHEER RAILS: moving sticker/meme sprites riding the
+         empty gutters either side of the form box (pure CSS animation, a
+         random pick per visit, pointer-transparent, hidden under 1180px
+         and static under prefers-reduced-motion). -->
+    <div class="pcl-cheer" aria-hidden="true">
+      <div class="pcl-cheer-rail" data-side="left"></div>
+      <div class="pcl-cheer-rail" data-side="right"></div>
+    </div>
     <form id="pclForm" class="pcl-form" novalidate autocomplete="off">
       <p class="pcl-form-note">Fields marked <span class="pcl-req-star">*</span> are required.</p>
 
@@ -229,6 +237,7 @@
 
       <!-- submit -->
       <div class="pcl-submitbar">
+        <p class="pcl-submitnote" id="pclSubmitNote" role="alert" hidden></p>
         <button type="submit" id="pclSubmit" class="pcl-btn pcl-btn--primary">
           <span class="pcl-px-play" aria-hidden="true"></span>SUBMIT<span class="pcl-blink" aria-hidden="true">_</span>
         </button>
@@ -321,6 +330,6 @@
   </div>
 
   <script src="js/gas-endpoint.js?v=20261027c"></script>
-  <script src="js/app.js?v=20261105a"></script>
+  <script src="js/app.js?v=20261105b"></script>
 </body>
 </html>
