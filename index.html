@@ -30,7 +30,7 @@
 
   <!-- PCL custom form engine — no form framework. js/app.js renders the
        chips, post rows and lightbox into this markup. -->
-  <link rel="stylesheet" href="css/theme.css?v=20261105b" />
+  <link rel="stylesheet" href="css/theme.css?v=20261106a" />
 </head>
 <body>
   <!-- Arcade marquee: the PCL logo's native dark band, both themes.
@@ -73,7 +73,7 @@
       <div class="pcl-cheer-rail" data-side="right"></div>
     </div>
     <form id="pclForm" class="pcl-form" novalidate autocomplete="off">
-      <p class="pcl-form-note">Fields marked <span class="pcl-req-star">*</span> are required.</p>
+      <p class="pcl-form-note">Fields marked <span class="pcl-req-star">*</span> are required. Your work email is your identity — a registered email fills the name, designation and manager automatically, so those can stay empty.</p>
 
       <!-- EMPLOYEE SIGN-IN CARD REMOVED — the form is open: any
              @praper.in work email typed in Participant Details below ties
@@ -134,7 +134,7 @@
             <p class="pcl-err" id="photoErr">Upload your photo.</p>
           </div>
           <div class="pcl-field pcl-ident" data-field="playerDesig">
-            <label class="pcl-label" for="playerDesig">Desg. <span class="pcl-req-star">*</span></label>
+            <label class="pcl-label" for="playerDesig">Desg. <span class="pcl-opt-hint">(auto)</span></label>
             <div class="pcl-acwrap">
               <input class="pcl-input" id="playerDesig" name="playerDesig"
                      type="text" placeholder="e.g. Video Editor" autocomplete="off"
@@ -146,7 +146,7 @@
             <p class="pcl-err">Required</p>
           </div>
           <div class="pcl-field pcl-ident" data-field="fullName">
-            <label class="pcl-label" for="fullName">Full name <span class="pcl-req-star">*</span></label>
+            <label class="pcl-label" for="fullName">Full name <span class="pcl-opt-hint">(auto)</span></label>
             <div class="pcl-namewrap" id="nameWrap">
               <span class="pcl-desig-capsule" id="desigCapsule" hidden></span>
               <input class="pcl-input pcl-nameinput" id="fullName" name="fullName"
@@ -156,7 +156,7 @@
           </div>
           <p class="pcl-namehint pcl-ident" id="pclNameHint" hidden></p>
           <div class="pcl-field pcl-ident" data-field="reportingManager">
-            <label class="pcl-label" for="reportingManager">Reporting manager <span class="pcl-req-star">*</span></label>
+            <label class="pcl-label" for="reportingManager">Reporting manager <span class="pcl-opt-hint">(auto)</span></label>
             <div class="pcl-acwrap">
               <input class="pcl-input" id="reportingManager" name="reportingManager"
                      type="text" placeholder="e.g. Rahul" autocomplete="off"
@@ -227,6 +227,23 @@
           <input class="pcl-input" id="challengeUrl" type="text" placeholder="https://…" />
           <p class="pcl-chal-note" id="chalNote" hidden></p>
           <p class="pcl-err">Enter a valid link.</p>
+        </div>
+        <!-- ROUND 45 — the screenshot challenges (W6 and friends): the
+             upload block appears when the picked week needs evidence -->
+        <div class="pcl-field" data-field="challengeShots" hidden>
+          <label class="pcl-label" for="chalShotInput">Challenge screenshots
+            <span class="pcl-req-star">*</span>
+            <span class="pcl-opt-hint">up to 6</span></label>
+          <p class="pcl-week-hint" id="chalShotHint" hidden></p>
+          <div class="pcl-chalshot-grid" id="chalShotGrid"></div>
+          <button type="button" class="pcl-shotbtn" id="chalShotBtn"
+                  aria-label="Attach challenge screenshots">
+            <svg class="pcl-shotico" viewBox="0 0 16 16" width="18" height="18"
+                 fill="currentColor" aria-hidden="true"><path d="M2 3h5l1.5 2H14v9H2V3zm6 2.6A3.4 3.4 0 1 0 8 12.4 3.4 3.4 0 0 0 8 5.6zm0 1.6a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z"/></svg>
+            <span class="pcl-shotbtn-label">ADD SCREENSHOTS</span>
+          </button>
+          <input id="chalShotInput" type="file" accept="image/*" multiple hidden />
+          <p class="pcl-err" id="chalShotErr">Upload at least one screenshot for this challenge.</p>
         </div>
         <div class="pcl-field" data-field="additionalNotes" hidden>
           <label class="pcl-label" for="additionalNotes">Notes</label>
@@ -330,6 +347,6 @@
   </div>
 
   <script src="js/gas-endpoint.js?v=20261027c"></script>
-  <script src="js/app.js?v=20261105b"></script>
+  <script src="js/app.js?v=20261106a"></script>
 </body>
 </html>

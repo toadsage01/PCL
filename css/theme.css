@@ -201,6 +201,84 @@ body {
 }
 .pcl-input,
 .pcl-chipinput { font-weight: 500; }
+/* ROUND 45 — the identity fields are email-backed now: the quiet (auto)
+   hint replaces the required star on name / designation / manager */
+.pcl-opt-hint {
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  color: var(--pcl-muted);
+}
+
+/* ROUND 45 — the challenge-screenshots uploader (evidence weeks) */
+.pcl-chalshot-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+.pcl-chalshot {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  margin: 0;
+  border: 2px solid var(--pcl-line-soft, #c9ccd4);
+  overflow: hidden;
+}
+.pcl-chalshot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.pcl-chalshot-x {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  background: rgba(12, 14, 30, 0.82);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pcl-modal-btns {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+
+/* ---- ROUND 45 · NUMBER READABILITY -------------------------------------
+   The report: numbers sat in the pixel faces with hard/glow shadows —
+   fill + shadow + glow read as three muddy colours and the pixel theme
+   made them worse. Numbers now stay in the clean sans on EVERY font mode
+   (the OG arcade toggle keeps styling letters, not digits), carry no
+   text-shadow, one solid colour, tabular numerals. ---------------------- */
+.pcl-card-num, .pcl-card-num small, .pcl-snap-count, .pcl-award-total,
+.pcl-award-given, .pcl-num, .pcl-cell--imp .pcl-num, .pcl-cell--pts .pcl-num,
+.pcl-rb-table .num, td.num, th.num, .fr-claimed, .fr-ocr,
+.pcl-highnote {
+  text-shadow: none !important;
+  font-variant-numeric: tabular-nums;
+}
+html[data-pcl-font="og"] .pcl-card-num,
+html[data-pcl-font="og"] .pcl-card-num small,
+html[data-pcl-font="og"] .pcl-num,
+html[data-pcl-font="og"] .fr-claimed,
+html[data-pcl-font="og"] .fr-ocr,
+html[data-pcl-font="og"] .pcl-snap-count,
+html[data-pcl-font="og"] .pcl-award-total,
+html[data-pcl-font="og"] .pcl-award-given,
+html[data-pcl-font="og"] td.num,
+html[data-pcl-font="og"] .pcl-rb-table .num,
+html[data-pcl-font="og"] .pcl-highnote {
+  font-family: var(--pcl-font-sans) !important;
+  letter-spacing: 0.3px;
+}
+html[data-pcl-font="og"] .pcl-num { font-weight: 700; }
 .pcl-input::placeholder,
 .pcl-chipinput::placeholder { font-weight: 400; }
 
@@ -2797,9 +2875,12 @@ html[data-pcl-theme="dark"] .pcl-highnote { color: #ffd9a0; }
   color: var(--pcl-muted);
 }
 
-/* ROUND 35 — the submission-gate note under the week select (form page):
-   only rendered when the Control Room closed the season or the live week */
+/* ROUND 35 — the submission-gate note under the week select (form page).
+   ROUND 45: the note is GONE — the league opens/closes weeks from the
+   Control Room and the dropdown says "Upcoming" instead; the rule stays
+   only as dead CSS for cached pages. */
 .pcl-gatenote {
+  display: none;
   margin: 8px 0 0;
   font-size: 12.5px;
   line-height: 1.5;
@@ -2809,3 +2890,7 @@ html[data-pcl-theme="dark"] .pcl-highnote { color: #ffd9a0; }
   background: var(--pcl-surface-2);
   padding: 8px 10px;
 }
+
+/* ROUND 45 — the replace-or-cancel question + modal buttons spacing on the
+   form's generic modal (dark theme inherits the light block) */
+html[data-pcl-theme="dark"] .pcl-modal-btns .pcl-btn { border-color: currentColor; }

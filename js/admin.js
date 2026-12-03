@@ -667,6 +667,7 @@
     awards: [],          // weekly-challenge rewards (PCL-Awards)
     awardByWeek: {},     // week → { total, list:[{player,points,note}] }
     awardValues: {},     // R44 — week → configured challenge award value
+    weekWinners: {},     // R45 — week → [winner names] (the appointment)
     pending: {},          // sheet row → {ocrCount?, crossCheck?, verifiedCount?, contentType?}
     pfps: null,           // ROUND 38 — [{name, slug, thumb, decision, updated, updatedBy}]
     filters: { q: "", week: "all", format: "all", status: "all", type: "all", ctype: "all" },
@@ -867,10 +868,13 @@
       slot.total += Number(a.points) || 0;
       slot.list.push({ player: a.player, points: a.points, note: a.note });
     });
-    /* ROUND 44 — the per-week challenge award value (old backends send
-       nothing → the SET chips stay in their set-me state) */
+    /* ROUND 44/45 — the per-week challenge award value + the winner
+       appointment (old backends send nothing → the SET chips stay in
+       their set-me state) */
     state.awardValues = (out.awardValues && typeof out.awardValues === "object")
       ? out.awardValues : (state.awardValues || {});
+    state.weekWinners = (out.weekWinners && typeof out.weekWinners === "object")
+      ? out.weekWinners : (state.weekWinners || {});
     if (Array.isArray(out.log)) state.log = out.log;
     else if (MOCK) state.log = mockLog;
     renderAll();
@@ -910,6 +914,7 @@
     renderPlayers();
     renderAudit();
     renderReports();
+    renderAwards();
     renderGates();
     renderLog();
     syncDirtyBar();
@@ -1056,8 +1061,12 @@
     var keepWk = state.filters.week, keepFm = state.filters.format;
 
     var wHtml = '<option value="all">ALL WEEKS</option>';
+    /* ROUND 45 — the label is the truth: these are CHALLENGE numbers
+       (1..10), not calendar weeks. The filter has only ever selected
+       Challenge Entry = YES rows of that number (R43); now the dropdown
+       says so. */
     for (var w = 1; w <= WEEKS; w++) {
-      wHtml += '<option value="' + w + '">WEEK ' + w + "</option>";
+      wHtml += '<option value="' + w + '">CHALLENGE ' + w + "</option>";
     }
     wk.innerHTML = wHtml;
 
@@ -1109,6 +1118,14 @@
     var ident = pmapOf(r.name);
     var tick = ident && ident.verified ? TICK_SVG : "";
     var tags = '<span class="pcl-fr-tags">' +
+      /* ROUND 45 — the section-4 marker: a challenge entry is THE one entry
+         a week accepts (chalEntry YES from the ledger), never a week-tag
+         riding an ordinary batch post */
+      (r.chalEntry === "YES"
+        ? '<span class="pcl-tag pcl-tag--chal" title="This upload IS the week ' +
+          (r.weekNum || "?") + ' challenge entry (section 4)">CHALLENGE W' +
+          (r.weekNum || "?") + "</span>"
+        : "") +
       (r.type === "UPDATE" ? "" : '<span class="pcl-tag pcl-tag--new">NEW</span>') +
       collabBadgeHtml(r) +
       ctTagHtml(d.ctype) +
@@ -1596,6 +1613,25 @@
     $("rvVerified").value = d.verified === "" ? "" : d.verified;
     $("rvStatus").value = d.check;
     $("rvCtype").value = d.ctype || "";
+    /* ROUND 45 — the challenge evidence shots (screenshot challenges):
+       every Drive link the player attached renders here, click = full
+       size. This is the scrutiny face the league asked for. */
+    var csWrap = $("rvChalShots"), csGrid = $("rvChalGrid");
+    var shotUrls = String(r.chalShots || "").split(",").map(function (s) {
+      return s.trim();
+    }).filter(function (s) { return s; });
+    if (csWrap && csGrid) {
+      csWrap.hidden = !shotUrls.length;
+      csGrid.innerHTML = shotUrls.map(function (u) {
+        var id = driveIdAdm(u);
+        var th = (MOCK ? u : (id
+          ? "https://drive.google.com/thumbnail?id=" +
+            encodeURIComponent(id) + "&sz=w400" : u));
+        return '<a class="pcl-rv-chalshot" href="' + esc(safeHref(u)) +
+          '" target="_blank" rel="noopener" title="Open full size">' +
+          '<img src="' + esc(th) + '" alt="Challenge screenshot" loading="lazy" /></a>';
+      }).join("");
+    }
     updateRvScore();
     $("rvOcrNote").textContent = "";
     $("rvScanBtn").disabled = false;
@@ -1713,6 +1749,35 @@
       contentType: $("rvCtype").value || ""
     });
     toast("Row staged — SAVE CHANGES writes it");
+  });
+
+  /* ROUND 45 — REMOVE the row from the ledger, right here. The report:
+     "I had to open the sheet to delete a dummy entry — why, when the
+     console already carries match / mismatch / boost?" Confirmed, logged
+     (ENTRY-REMOVED), then the console re-pulls. */
+  $("rvRemoveBtn").addEventListener("click", function () {
+    var list = rvList();
+    if (rvIdx < 0 || !list[rvIdx]) return;
+    var r = list[rvIdx];
+    if (!window.confirm(
+      "Remove this row entirely from the ledger?\n\n" +
+      r.name + " · " + (r.url || "") + "\n\nThis deletes the sheet row " +
+      "(snapshot S" + r.snap + ") and is logged in the admin log.")) return;
+    var btn = $("rvRemoveBtn");
+    btn.disabled = true;
+    gasPost({ action: "deleteEntry", adminKey: state.key, sheetRow: r.row })
+      .then(function (out) {
+        if (!out || out.ok === false) {
+          throw new Error((out && out.error) || "Remove failed");
+        }
+        toast("Row removed from the ledger");
+        closeReview();
+        return loadAll(true);
+      })
+      .catch(function (err) {
+        toast(err.message || "Remove failed", true);
+      })
+      .finally(function () { btn.disabled = false; });
   });
 
   /* ============================================================================
@@ -2170,64 +2235,153 @@
     for (var w = 1; w <= WEEKS; w++) {
       var win = weekWindow(w);
       var b = byWeek[w];
-      var aw = state.awardByWeek[w];
-      var aval = state.awardValues ? state.awardValues[w] : 0;
       var windowTxt = fmtDay(win.a.toISOString()) + " → " + fmtDay(win.b.toISOString());
       var live = win.b.getTime() > Date.now();
       var pl = platLeader(b);
-      wRows += "<tr" + (b && b.lead ? "" : ' class="pcl-muted-row"') + ">" +
+      /* ROUND 45 — winners read from the appointment store (AWARDS tab),
+         several names allowed, shown as appointed — no points race here */
+      var winners = (state.weekWinners && state.weekWinners[w]) || [];
+      wRows += "<tr" + (b && b.entries ? "" : ' class="pcl-muted-row"') + ">" +
         "<td>W" + w + " · " + esc(WEEK_THEMES[w]) + (live ? ' <span class="pcl-tag">LIVE</span>' : "") + "</td>" +
         '<td class="pcl-muted-cell">' + windowTxt + "</td>" +
         '<td class="num">' + (b ? b.entries : "–") + "</td>" +
         '<td class="num">' + (b ? Object.keys(b.players).length : "–") + "</td>" +
-        '<td class="num">' + (b ? fmt(b.pts) : "–") + "</td>" +
-        '<td class="num">' + (b ? fmt(b.ver) : "–") + "</td>" +
-        "<td>" + (b && b.lead ? esc(b.lead.name) + ' <span class="pcl-muted-cell">(' + fmt(b.lead.pts) + ")</span>" : "–") + "</td>" +
         "<td>" + (pl ? esc(pl.name) + ' <span class="pcl-muted-cell">(' + pl.count + ")</span>" : "–") + "</td>" +
-        '<td><div class="pcl-award">' +
-          '<span class="pcl-award-total' + (aval ? " is-val" : "") +
-            '" title="the week\'s challenge award value (rulebook scale 6000–12000)">' +
-            (aval ? "+" + fmt(aval) : 'SET VALUE') + "</span>" +
-          '<button type="button" class="pcl-award-btn pcl-award-setbtn" data-act="awardval" data-week="' + w +
-            '" title="Set the challenge award value for week ' + w + '">SET</button>' +
-          '<span class="pcl-award-given" title="awarded challenge points so far this week">' +
-            "+" + fmt(aw ? aw.total : 0) + "</span>" +
-          '<input class="pcl-award-name" data-aw="' + w + '" placeholder="player" ' +
-            'list="pclAwardNames" aria-label="Award player for week ' + w + '" />' +
-          '<input class="pcl-award-pts" data-aw="' + w + '" type="number" min="1" ' +
-            'placeholder="pts" aria-label="Award points for week ' + w + '" ' +
-            'value="' + (aval ? aval : "") + '" />' +
-          '<button type="button" class="pcl-award-btn" data-act="award" data-week="' + w +
-            '">GIVE</button>' +
-          "</div></td>" +
+        "<td>" + (winners.length
+          ? winners.map(function (n) { return esc(n); }).join(", ")
+          : (state.weekWinners ? "–" : "see AWARDS tab")) + "</td>" +
         "</tr>";
     }
+    $("weekTable").innerHTML = "<thead><tr>" +
+      "<th>WEEK</th><th>WINDOW (IST)</th><th class='num'>ENTRIES</th><th class='num'>PLAYERS</th>" +
+      "<th>PLATFORM</th><th>WINNERS</th>" +
+      "</tr></thead><tbody>" + wRows + "</tbody>";
+    /* ROUND 45 — the table lost the PROJECTED / VERIFIED / LEADER columns
+       for good: weekly challenges are NOT impressions-based contests (the
+       league has said this a thousand times). A week's contest = its
+       entries, its participants, where they uploaded, and who was
+       appointed. Points stay in the FEED/review and the leaderboard.
+       The award value + winner + give controls moved to the AWARDS tab. */
+  }
+
+  /* ==========================================================================
+     ROUND 45 — the AWARDS TAB. The award system moved here out of Reports
+     (it never belonged next to the windows): per week — the value chip +
+     SET, the WINNERS box (one name or several, comma-separated), the
+     SAVE button (optionally scoring each winner the SAME FULL value —
+     nothing is ever divided) and a manual give for ad-hoc rewards.
+     Winners are stored server-side (winner.week.<n>) and every surface —
+     leaderboard badges, W tabs, Weekly Windows — reads the same store.
+     ========================================================================== */
+  function renderAwards() {
+    var grid = $("awardsGrid");
+    if (!grid) return;
+    var rows = "";
+    for (var w = 1; w <= WEEKS; w++) {
+      var aval = state.awardValues ? state.awardValues[w] : 0;
+      var aw = state.awardByWeek[w];
+      var winners = (state.weekWinners && state.weekWinners[w]) || [];
+      rows += '<div class="pcl-awardcard' + (winners.length ? " is-won" : "") +
+        '" data-w="' + w + '">' +
+        '<p class="pcl-awardcard-week">W' + w + " · " + esc(WEEK_THEMES[w]) + "</p>" +
+        '<div class="pcl-awardcard-value">' +
+          '<span class="pcl-award-total is-val" title="the challenge award value (rulebook scale 6000–12000)">' +
+            (aval ? "+" + fmt(aval) : "NO VALUE") + "</span>" +
+          '<button type="button" class="pcl-award-btn pcl-award-setbtn" data-act="awardval" data-week="' + w +
+            '">SET</button>' +
+          '<span class="pcl-award-given" title="awarded challenge points so far this week">' +
+            "GIVEN +" + fmt(aw ? aw.total : 0) + "</span>" +
+        "</div>" +
+        '<label class="pcl-label" for="winIn' + w + '">Winner(s) — comma-separated</label>' +
+        '<input class="pcl-input pcl-winin" id="winIn' + w +
+          '" data-win="' + w + '" placeholder="e.g. Sakshi Lakhmani, Mitali" ' +
+          'value="' + esc(winners.join(", ")) + '" ' +
+          'list="pclAwardNames" aria-label="Winners of week ' + w + '" />' +
+        '<div class="pcl-awardcard-actions">' +
+          '<label class="pcl-award-givebox"><input type="checkbox" class="pcl-wingive" data-give="' + w +
+            '" checked /> give each winner the full value</label>' +
+          '<button type="button" class="pcl-award-btn pcl-award-save" data-act="savewin" data-week="' + w +
+            '">SAVE WINNERS</button>' +
+        "</div>" +
+        '<div class="pcl-awardcard-manual">' +
+          '<input class="pcl-input pcl-award-name" data-aw="' + w + '" placeholder="player" ' +
+            'list="pclAwardNames" aria-label="Ad-hoc award player for week ' + w + '" />' +
+          '<input class="pcl-input pcl-award-pts" data-aw="' + w + '" type="number" min="1" ' +
+            'placeholder="pts" aria-label="Ad-hoc award points for week ' + w + '" />' +
+          '<button type="button" class="pcl-award-btn" data-act="award" data-week="' + w +
+            '">GIVE</button>' +
+        "</div>" +
+        "</div>";
+    }
+    grid.innerHTML = rows;
     var awardNames = $("pclAwardNames");
     if (awardNames) {
       awardNames.innerHTML = state.players.map(function (p) {
         return '<option value="' + esc(p.player || "") + '">';
       }).join("");
     }
-    $("weekTable").innerHTML = "<thead><tr>" +
-      "<th>WEEK</th><th>WINDOW (IST)</th><th class='num'>ENTRIES</th><th class='num'>PLAYERS</th>" +
-      "<th class='num'>PROJECTED</th><th class='num'>VERIFIED</th><th>LEADER</th>" +
-      "<th>PLATFORM</th><th>CHALLENGE AWARD</th>" +
-      "</tr></thead><tbody>" + wRows + "</tbody>";
-    /* the per-player roster now lives in its own PLAYERS tab (tab 2) —
-       reports stays season-level: cards + weekly windows */
   }
 
-  /* weekly-challenge awards (rulebook §4) — write straight to PCL-Awards
-     via the key-gated awardChallenge action; the roll-up folds them into
-     the player's season total and the week's bucket automatically */
-  $("weekTable").addEventListener("click", function (ev) {
-    var t = ev.target;
-    var btn = t && t.closest ? t.closest('[data-act="award"]') : null;
+  /* the award writes, now on the AWARDS grid */
+  $("awardsGrid").addEventListener("click", function (ev) {
+    var card = ev.target.closest(".pcl-awardcard");
+    if (!card) return;
+    var w = Number(card.getAttribute("data-w"));
+
+    /* SAVE WINNERS — names (one or many) → setWeekWinners; the tick also
+       scores each winner the SAME FULL value via awardChallenge */
+    var saveBtn = ev.target.closest && ev.target.closest('[data-act="savewin"]');
+    if (saveBtn) {
+      var winIn = card.querySelector(".pcl-winin");
+      var names = winIn.value.split(",").map(function (s) {
+        return s.trim();
+      }).filter(function (s) { return s; });
+      var give = card.querySelector(".pcl-wingive");
+      var val = state.awardValues && state.awardValues[w]
+        ? Math.ceil(Number(state.awardValues[w])) : 0;
+      if (names.length && give && give.checked && !(val > 0)) {
+        toast("SET the award value first — there is nothing to give", true);
+        return;
+      }
+      saveBtn.disabled = true;
+      gasPost({ action: "setWeekWinners", adminKey: state.key,
+                week: w, winners: names })
+        .then(function (out) {
+          if (!out || out.ok === false) {
+            throw new Error((out && out.error) || "Winners write failed");
+          }
+          state.weekWinners = (out.weekWinners &&
+            typeof out.weekWinners === "object")
+            ? out.weekWinners : (state.weekWinners || {});
+          if (names.length && give && give.checked) {
+            /* same FULL value per winner — never split */
+            var gives = names.map(function (n) {
+              return gasPost({ action: "awardChallenge", adminKey: state.key,
+                               week: w, name: n, points: val });
+            });
+            return Promise.all(gives).then(function () {
+              toast(names.length + " winner(s) of W" + w +
+                " — each +" + fmt(val) + " (full value, not divided)");
+              return loadAll(true);
+            });
+          }
+          toast("Week " + w + " winners saved: " +
+            (names.length ? names.join(", ") : "cleared"));
+          renderAwards();
+          renderReports();
+        })
+        .catch(function (err) {
+          toast(err.message || "Winners write failed", true);
+        })
+        .finally(function () { saveBtn.disabled = false; });
+      return;
+    }
+
+    /* the manual give — an ad-hoc reward to any player of any week */
+    var btn = ev.target.closest('[data-act="award"]');
     if (!btn) return;
-    var w = Number(btn.getAttribute("data-week"));
-    var wrap = btn.closest(".pcl-award");
-    var name = wrap.querySelector(".pcl-award-name").value.trim();
-    var pts = Math.ceil(Number(wrap.querySelector(".pcl-award-pts").value));
+    var name = card.querySelector(".pcl-award-name").value.trim();
+    var pts = Math.ceil(Number(card.querySelector(".pcl-award-pts").value));
     if (!name || !(pts > 0)) {
       toast("Pick a player and positive points first", true);
       return;
@@ -2252,15 +2406,15 @@
       });
   });
 
-  /* ROUND 44 — SET the week's CHALLENGE AWARD VALUE. One write per week,
-     persisted server-side (Script Properties, the gates' store); the chip
-     shows it and the GIVE box pre-fills from it — the "+0 placeholder"
-     era is over. 0 (or an empty answer) clears the value. */
-  $("weekTable").addEventListener("click", function (ev) {
+  /* SET the week's CHALLENGE AWARD VALUE. One write per week, persisted
+     server-side (Script Properties, the gates' store); the chip shows it
+     and the winners give reads from it — the "+0 placeholder" era is over.
+     0 (or an empty answer) clears the value. */
+  $("awardsGrid").addEventListener("click", function (ev) {
     var setBtn = ev.target.closest ?
       ev.target.closest('[data-act="awardval"]') : null;
     if (!setBtn) return;
-    var w = Number(setBtn.getAttribute("data-week"));
+    var w = Number(setBtn.closest(".pcl-awardcard").getAttribute("data-w"));
     var cur = state.awardValues && state.awardValues[w] ? state.awardValues[w] : "";
     var ans = window.prompt(
       "Week " + w + " challenge award value (points).\n" +
@@ -2283,7 +2437,7 @@
         if (out.awardValues) state.awardValues = out.awardValues;
         toast("Week " + w + " award value " +
           (val > 0 ? "= +" + fmt(val) : "cleared"));
-        renderReports();
+        renderAwards();
       })
       .catch(function (err) {
         toast(err.message || "Award value write failed", true);
@@ -2831,7 +2985,7 @@
     Array.prototype.forEach.call(
       $("tabs").querySelectorAll(".pcl-vbtn"),
       function (b) { b.classList.toggle("is-active", b === btn); });
-    ["feed", "players", "reports", "audit", "log", "settings"].forEach(function (t) {
+    ["feed", "players", "reports", "awards", "audit", "log", "settings"].forEach(function (t) {
       $("tab" + t.charAt(0).toUpperCase() + t.slice(1)).hidden = t !== tab;
     });
   });

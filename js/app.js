@@ -1154,7 +1154,15 @@
       return '<span class="pcl-sugtag is-warn">OCR unavailable — type it</span>';
     }
     var s = sugOf_(p);
-    if (!s) return "";                       // "none" stays silent
+    if (!s) {
+      /* R45 — Instagram can't be auto-filled: say so BEFORE the failed
+         submit, right in the row ("type the number from insights"). */
+      if (String(p.format).indexOf("ig_") === 0 && !viewsNum_(p)) {
+        return '<span class="pcl-sugtag">Instagram — type the views from ' +
+          "the post\u2019s insights</span>";
+      }
+      return "";                             // "none" stays silent
+    }
     var claimed = viewsNum_(p);
     if (!claimed) {
       if (s.solid) {
@@ -1470,7 +1478,12 @@
          a 17,017,775,513-style typo must get caught at the FORM, not on
          the board. Advisory: the reviewer still makes the final call. */
       (vn > 25000000 ? '<span class="pcl-highnote">VERY HIGH — confirm against the screenshot</span>' : "") +
-      '<p class="pcl-err">Required</p></div>';
+      /* R45 — the error explains itself: the report was "highlights the
+         views box and does nothing, no explanation". Instagram numbers
+         can't be auto-filled — say exactly what to do. */
+      '<p class="pcl-err">Type the views / impressions count — Instagram ' +
+      "numbers aren\u2019t auto-filled; take the number from the post\u2019s " +
+      "insights.</p></div>";
     var btn = p.shot
       ? '<button type="button" class="pcl-shotbtn is-set" data-act="shot" data-id="' +
         esc(p.id) + '" title="Screenshot attached — click to replace" ' +
@@ -1991,6 +2004,14 @@
   function weekClosed_(w) {
     if (!submitGates) return false;
     if (!submitGates.seasonOpen) return true;
+    /* ROUND 45 — mirror acceptableWeeks(): a week outside allowedWeeks is
+       closed too (the ingest refuses it); with no allowedWeeks at all (old
+       backend) only the live week is enterable. The dropdown states it as
+       "Upcoming", it never offers a pick that will bounce. */
+    if (Array.isArray(submitGates.allowedWeeks)) {
+      return submitGates.allowedWeeks.indexOf(Number(w)) === -1;
+    }
+    if (Number(w) !== currentWeek()) return true;
     return submitGates.weeks && submitGates.weeks[String(w)] === false;
   }
   /* ROUND 40 — the wire value of the week select: "" (not entering — either
@@ -2002,16 +2023,13 @@
     return week.value === "none" ? "" : week.value;
   }
   function buildWeekOptions() {
-    var cur = currentWeek();
-    var seasonClosed = submitGates && !submitGates.seasonOpen;
-    var list = acceptableWeeks();
-    var curClosed = weekClosed_(cur);
-    if (list.indexOf(cur) === -1 && curClosed) list.push(cur);   // keep the closed live week visible (disabled)
-    list.sort(function (a, b) { return a - b; });
-    /* ROUND 40 — the section is a MANDATORY pick: the select opens on a
-       "Select an option" placeholder, and "Not entering or later" (R42
-       rename) is a deliberate choice (value "none", normalized back to ""
-       on the wire so the backend's empty-string contract is untouched). */
+    /* ROUND 45 — no more "entries are closed" scolding under the select:
+       the league opens and closes weeks from the Control Room whenever it
+       suits, so the dropdown simply states the fact. Every week is listed;
+       the ones the admins haven't opened render disabled with "— Upcoming"
+       and pick nothing. */
+    var list = [];
+    for (var i = 1; i <= CHALLENGES.length; i++) list.push(i);
     var opts = '<option value="">Select an option</option>' +
                '<option value="none">Not entering or later</option>';
     list.forEach(function (w) {
@@ -2020,35 +2038,10 @@
       var closed = weekClosed_(w);
       opts += '<option value="Week ' + w + " — " + esc(c.name) + '"' +
         (closed ? ' disabled' : "") + ">Week " + w +
-        " · " + esc(c.name) + (closed ? " — CLOSED" : "") +
+        " · " + esc(c.name) + (closed ? " — Upcoming" : "") +
         "</option>";
     });
     week.innerHTML = opts;
-    /* the gate note — one line under the select, only when something is
-       actually closed or nothing is enterable; wording stays neutral by
-       design — no admin internals on participant surfaces */
-    var field = week.closest(".pcl-field");
-    var note = document.getElementById("pclGateNote");
-    var noneOpen = !list.some(function (w) { return !weekClosed_(w); });
-    if ((seasonClosed || curClosed || noneOpen) && field) {
-      if (!note) {
-        note = document.createElement("p");
-        note.id = "pclGateNote";
-        note.className = "pcl-gatenote";
-        field.appendChild(note);
-      }
-      note.textContent = seasonClosed
-        ? "Submissions are paused right now — your draft stays saved in the " +
-          "form. Please try again a little later."
-        : noneOpen
-          ? "Weekly challenge entries are closed right now — regular " +
-            "(\u201cNot entering or later\u201d) posts still go through."
-          : "Week " + cur + " challenge entries are closed right now — " +
-            "switch to \u201cNot entering or later\u201d to send regular posts.";
-      note.hidden = false;
-    } else if (note) {
-      note.hidden = true;
-    }
   }
 
   /* ---------- generic themed modal (info popup + rulebook) ---------- */
@@ -2072,7 +2065,42 @@
     document.addEventListener("keydown", function (ev) {
       if (!root.hidden && ev.key === "Escape") close();
     });
-    return { open: open, close: close };
+    /* ROUND 45 — a promise-based two-button question (the challenge
+       REPLACE / CANCEL modal). Escape or CANCEL resolves false; the
+       confirm button resolves true and closes. */
+    function confirm(html, okLabel, okClass) {
+      return new Promise(function (resolve) {
+        var done = false;
+        function finish(v) {
+          if (done) return;
+          done = true;
+          root.querySelectorAll("[data-act='r45ok'], [data-act='r45no']")
+            .forEach(function (b) { b.removeEventListener("click", noop); });
+          mo.disconnect();
+          if (!root.hidden) close();   // the buttons' path; X/Escape beat us here
+          resolve(v);
+        }
+        function noop() {}
+        /* X, Escape or the backdrop close the modal without a button —
+           the question must still resolve (as CANCEL) or the submit hangs */
+        var mo = new MutationObserver(function () {
+          if (root.hidden) finish(false);
+        });
+        mo.observe(root, { attributes: true, attributeFilter: ["hidden"] });
+        open(html +
+          '<div class="pcl-modal-btns">' +
+          '<button type="button" class="pcl-btn pcl-btn--primary ' +
+          (okClass || "") + '" data-act="r45ok">' + esc(okLabel || "CONFIRM") +
+          "</button>" +
+          '<button type="button" class="pcl-btn" data-act="r45no">CANCEL</button>' +
+          "</div>");
+        root.querySelector("[data-act='r45ok']")
+          .addEventListener("click", function () { finish(true); });
+        root.querySelector("[data-act='r45no']")
+          .addEventListener("click", function () { finish(false); });
+      });
+    }
+    return { open: open, close: close, confirm: confirm };
   })();
 
   function weekCardHtml(w, live) {
@@ -3623,11 +3651,95 @@
     clearFieldErr("challengeWeek");
     var entering = weekChoice() !== "";
     fieldOf("challengeUrl").hidden = !entering;
+    fieldOf("challengeShots").hidden = !entering;
     fieldOf("additionalNotes").hidden = !entering;
     challengeUrl.__chk = null;              // identity of the question changed
+    resetChalWeekMine_();                   // R45 — the week question resets
     challengeCheck_();
     weekOwnCheck();                         // R42 — already-submitted for THIS week?
+    refreshChalShots_();                    // R45 — evidence weeks get the uploader
   });
+
+  /* ==========================================================================
+     ROUND 45 — CHALLENGE SCREENSHOTS (the evidence challenges)
+     WEEKS_NEEDING_SHOTS lists the weeks whose challenge is judged on
+     screenshots (Week 6 today; extend the list as the rulebook grows).
+     Picking such a week reveals an upload block in section 4: up to 6
+     images, each shrunk like the analytics shots. The payload carries them
+     as challengeShots; the ledger stores the Drive links on the challenge
+     row + the week's own sheet tab, and the console's review modal shows
+     them full-size for scrutiny. (Shots are session-only — a saved draft
+     keeps the links and the fields, not the images.)
+     ======================================================================== */
+  var WEEKS_NEEDING_SHOTS = [6];
+  var CHAL_SHOT_MAX = 6;
+  var chalShots = [];
+  var chalShotInput = $("chalShotInput");
+  var chalShotBtn = $("chalShotBtn");
+  var chalShotGrid = $("chalShotGrid");
+
+  function weekNeedsShots_(w) {
+    return WEEKS_NEEDING_SHOTS.indexOf(Number(w)) !== -1;
+  }
+
+  function refreshChalShots_() {
+    var field = fieldOf("challengeShots");
+    if (!field) return;
+    var need = weekChoice() !== "" &&
+      weekNeedsShots_(wkNumOf_(weekChoice()));
+    field.hidden = !need;
+    if (!need) return;
+    var hint = $("chalShotHint");
+    if (hint) {
+      hint.hidden = false;
+      hint.textContent = "This challenge is judged on evidence — attach the " +
+        "screenshots it asks for (before / after / stats).";
+    }
+    renderChalShots_();
+  }
+
+  function renderChalShots_() {
+    if (!chalShotGrid) return;
+    chalShotGrid.innerHTML = chalShots.map(function (s, i) {
+      return '<figure class="pcl-chalshot">' +
+        '<img src="' + s.content + '" alt="" />' +
+        '<button type="button" class="pcl-chalshot-x" data-ix="' + i +
+        '" aria-label="Remove screenshot ' + (i + 1) + '">&times;</button>' +
+        "</figure>";
+    }).join("");
+    var err = $("chalShotErr");
+    if (err && chalShots.length) err.hidden = true;
+    var field = fieldOf("challengeShots");
+    if (field && chalShots.length) field.classList.remove("pcl-bad");
+  }
+
+  if (chalShotBtn) {
+    chalShotBtn.addEventListener("click", function () { chalShotInput.click(); });
+    chalShotInput.addEventListener("change", function () {
+      var fs = Array.prototype.slice.call(chalShotInput.files || []);
+      chalShotInput.value = "";               // allow re-picking the same file
+      fs.forEach(function (file) {
+        if (chalShots.length >= CHAL_SHOT_MAX) return;
+        if (file.type && !/^image\//i.test(file.type)) return;
+        if (file.size > 12 * 1024 * 1024) return;
+        var fr = new FileReader();
+        fr.onload = function () {
+          var raw = { name: file.name, type: file.type, content: fr.result };
+          shrinkImageData_(raw, 1400, 0.85).then(function (small) {
+            chalShots.push(small || raw);
+            renderChalShots_();
+          });
+        };
+        fr.readAsDataURL(file);
+      });
+    });
+    chalShotGrid.addEventListener("click", function (ev) {
+      var x = ev.target.closest("[data-ix]");
+      if (!x) return;
+      chalShots.splice(Number(x.getAttribute("data-ix")), 1);
+      renderChalShots_();
+    });
+  }
 
   /* ==========================================================================
      ROUND 39 — CHALLENGE DUPLICATE GUARD (Q4). The league's recurring
@@ -3745,10 +3857,16 @@
     if (challengeUrl.__chk === want) return; // same question already asked
     challengeUrl.__chk = want;
     jsonpGet({ action: "checklink", url: url,
-               format: sniffFmt_(url), name: name, email: email })
+               format: sniffFmt_(url), name: name, email: email,
+               week: weekChoice() })
       .then(function (out) {
         if (!out || out.ok !== true) return;
         if (challengeUrl.__chk !== want) return;   // link changed meanwhile
+        /* R45 — remember the week answer for the submit-time question */
+        chalWeekMine = out.weekMine
+          ? { url: out.weekMineUrl || "", ts: out.weekMineTs || "",
+              week: out.weekMineWeek || 0 }
+          : null;
         if (out.taken) {
           showChalNote("taken",
             "<b>Already uploaded by " + esc(out.uploader || "another player") +
@@ -3779,6 +3897,14 @@
   challengeUrl.addEventListener("change", challengeCheck_);
   challengeUrl.addEventListener("blur", challengeCheck_);
 
+  /* ROUND 45 — the REPLACE question. checklink answers weekMine: this
+     player already holds the challenge entry for the picked week. The
+     answer is remembered here and the SUBMIT asks once, in plain words:
+     replace the earlier entry or cancel. No third link sneaks in as a
+     second entry — the challenge keeps exactly one. */
+  var chalWeekMine = null;                  // {url, ts, week} | null
+  function resetChalWeekMine_() { chalWeekMine = null; }
+
   function looseUrlOk(v) {
     return /^https?:\/\//i.test(v) || (/^[\w-]+(\.[\w-]+)+/.test(v) && !/\s/.test(v));
   }
@@ -3799,12 +3925,15 @@
       if (!first) first = fieldOf(name);
     }
 
-    if (!fullName.value.trim()) bad("fullName");
-    if (!manager.value.trim()) bad("reportingManager");
-    if (!desig.value.trim()) bad("playerDesig");
+    /* ROUND 45 — the work email IS the identity: a registered player
+       submits with just the email and the ingest backfills the rest from
+       the registration sheet. The name stays required ONLY when no email
+       is typed at all (stale cached page — some identity must exist). */
     var em = playerEmail.value.trim().toLowerCase();
-    if (!em) bad("playerEmail");
-    else if (em.slice(-EMAIL_SUFFIX.length) !== EMAIL_SUFFIX) {
+    if (!em) {
+      bad("playerEmail");
+      if (!fullName.value.trim()) bad("fullName");
+    } else if (em.slice(-EMAIL_SUFFIX.length) !== EMAIL_SUFFIX) {
       bad("playerEmail", "Must end with " + EMAIL_SUFFIX);
     }
     /* ROUND 35 — gate check at submit: the boot-time gates may be fresher
@@ -3820,9 +3949,6 @@
       bad("challengeWeek",
           "Select an option — a week or \u201cNot entering or later\u201d.");
     }
-    if (weekChoice() && weekClosed_(wkNumOf_(weekChoice()))) {
-      bad("challengeWeek", "Entries closed right now");
-    }
     if (!photoShown && !photoState.file) {
       bad("playerPhoto", "Upload your photo.");
     }
@@ -3831,7 +3957,9 @@
     posts.forEach(function (p) {
       var viewsNum = Number(String(p.views).replace(/[^\d]/g, ""));
       p.errViews = !(viewsNum > 0);
-      if (!p.shot && !p.errShotMsg) p.errShotMsg = "Required";
+      if (!p.shot && !p.errShotMsg) {
+        p.errShotMsg = "Attach the analytics screenshot — it verifies the views number.";
+      }
       /* collab = work emails only; a legacy name chip blocks with a clear
          message so it gets replaced by an email */
       var list = collabList_(p);
@@ -3881,6 +4009,11 @@
             "Add this link to your Post Links above — a challenge entry rides a real post.");
       }
     }
+    /* ROUND 45 — evidence challenges demand their screenshots */
+    if (weekChoice() && weekNeedsShots_(wkNumOf_(weekChoice())) &&
+        !chalShots.length) {
+      bad("challengeShots");
+    }
 
     /* if anything post-level failed, make sure the editable view is on
        screen before marking rows (setMode/renderRows re-render) */
@@ -3929,7 +4062,10 @@
       }),
       challengeWeek: weekChoice(),
       challengeUrl: weekChoice() ? challengeUrl.value.trim() : "",
-      additionalNotes: weekChoice() ? notes.value.trim() : ""
+      additionalNotes: weekChoice() ? notes.value.trim() : "",
+      /* R45 — the screenshot challenges: evidence rides with the entry */
+      challengeShots: (weekChoice() && weekNeedsShots_(wkNumOf_(weekChoice())))
+        ? chalShots : []
     };
     return {
       submissionId: "pcl-" + Date.now().toString(36) +
@@ -4107,11 +4243,11 @@
     ev.preventDefault();
   });
 
-  form.addEventListener("submit", function (ev) {
+  form.addEventListener("submit", async function (ev) {
     ev.preventDefault();
     if (linkInput.value.trim()) commitLinks();   // never lose typed links
     ["fullName", "reportingManager", "playerDesig", "playerEmail", "playerPhoto",
-     "postLinks", "challengeWeek", "challengeUrl"].forEach(clearFieldErr);
+     "postLinks", "challengeWeek", "challengeUrl", "challengeShots"].forEach(clearFieldErr);
     posts.forEach(function (p) {
       p.errViews = false; p.errShotMsg = ""; p.errCollab = false;
     });
@@ -4140,6 +4276,24 @@
       var inp = firstBad.querySelector ? firstBad.querySelector("input, select") : null;
       if (inp) inp.focus({ preventScroll: true });
       return;
+    }
+
+    /* ROUND 45 — the replace-or-cancel question. The checklink answer
+       says this player already holds the picked week's challenge entry;
+       a NEW link would replace it. Ask once, in plain words, BEFORE the
+       wire — CANCEL leaves everything untouched. */
+    if (chalWeekMine && weekChoice()) {
+      var when = chalWeekMine.ts ? String(chalWeekMine.ts).slice(0, 10) : "";
+      var go = await Modal.confirm(
+        "<b>You already uploaded " +
+        (chalWeekMine.week ? "for Week " + chalWeekMine.week
+                           : "an entry for this challenge") +
+        (when ? " on " + esc(when) : "") + ".</b>" +
+        (chalWeekMine.url ? "<br>" + chalUrlHtml_(chalWeekMine.url) : "") +
+        "<br><br>Submitting now will <b>REPLACE</b> that entry with this " +
+        "one — the weekly challenge keeps only <b>one entry</b>.",
+        "REPLACE IT");
+      if (!go) return;
     }
     sendPayload(buildPayload());
   });

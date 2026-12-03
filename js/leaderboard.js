@@ -356,26 +356,49 @@
        player holding that week's largest panel award; a week with no award
        has no winner yet and wears no badge. The awards ride the public stats
        payload, so this works against the current live backend — no paste.
-       weekWinners[w] = { key: normKey, name: display as appointed }. */
+       weekWinners[w] = { key: normKey, name: display as appointed }.
+       ROUND 45 — the appointment moved INTO the backend (the console's
+       AWARDS tab writes winner.week.<n>): the payload now carries
+       weekWinners = { w: [names] } and ONE WEEK MAY CROWN SEVERAL winners,
+       each scoring the same FULL value. The award-derived fallback stays
+       for old backends (all names at the week's top points win). */
     var weekWinners = {};
     var wonBy = {};
-    (Array.isArray(data.awards) ? data.awards : []).forEach(function (a) {
-      if (!a) return;
-      var w = Number(a.week);
-      var name = String(a.player || "").trim();
-      if (!(w >= 1) || !name) return;
-      w = String(w);
-      var pts = Number(a.points) || 0;
-      var cur = weekWinners[w];
-      if (!cur || pts > cur.points ||
-          (pts === cur.points && normKey(name) < cur.key)) {
-        weekWinners[w] = { key: normKey(name), name: name, points: pts };
-      }
-    });
+    var explicit = data.weekWinners &&
+      typeof data.weekWinners === "object" ? data.weekWinners : null;
+    if (explicit) {
+      Object.keys(explicit).forEach(function (w) {
+        var names = (Array.isArray(explicit[w]) ? explicit[w] : [])
+          .map(function (n) { return String(n || "").trim(); })
+          .filter(function (n) { return n; });
+        if (!names.length) return;
+        weekWinners[w] = { names: names,
+                           keys: names.map(function (n) { return normKey(n); }) };
+      });
+    } else {
+      var topPts = {};
+      (Array.isArray(data.awards) ? data.awards : []).forEach(function (a) {
+        if (!a) return;
+        var w = Number(a.week);
+        var name = String(a.player || "").trim();
+        if (!(w >= 1) || !name) return;
+        w = String(w);
+        var pts = Number(a.points) || 0;
+        var cur = topPts[w];
+        if (!cur || pts > cur.pts) topPts[w] = { pts: pts, names: {} };
+        if (pts === topPts[w].pts) topPts[w].names[name] = true;
+      });
+      Object.keys(topPts).forEach(function (w) {
+        var names = Object.keys(topPts[w].names);
+        weekWinners[w] = { names: names,
+                           keys: names.map(function (n) { return normKey(n); }) };
+      });
+    }
     Object.keys(weekWinners).forEach(function (w) {
-      var k = weekWinners[w].key;
-      if (!wonBy[k]) wonBy[k] = [];
-      wonBy[k].push(Number(w));
+      weekWinners[w].keys.forEach(function (k) {
+        if (!wonBy[k]) wonBy[k] = [];
+        if (wonBy[k].indexOf(Number(w)) === -1) wonBy[k].push(Number(w));
+      });
     });
     Object.keys(wonBy).forEach(function (k) {
       wonBy[k].sort(function (a, b) { return a - b; });
@@ -420,7 +443,9 @@
     }
     var wKey = String(state.view);
     var winner = (d.weekWinners || {})[wKey] || null;
-    var winnerKey = winner ? winner.key : "";
+    /* ROUND 45 — several winners may share a week: the row badge lights for
+       every appointed name */
+    var winnerKeys = winner ? (winner.keys || []) : [];
     /* ROUND 43 — the W tab lists THE WEEKLY CHALLENGE ENTRIES, not every
      * post that happened to carry the week tag. The payload now carries
      * weeks.challenges (per-week section-4 entries, deduped per player,
@@ -438,7 +463,7 @@
         return {
           name: e.player,
           designation: e.designation || desigOf[normKey(e.player)] || "",
-          won: normKey(e.player) === winnerKey,
+          won: winnerKeys.indexOf(normKey(e.player)) !== -1,
           post: galleryPost({ url: e.url, mediaId: e.mediaId,
                               format: e.format, week: "", ts: e.ts }),
           ts: String(e.ts || ""),
@@ -462,7 +487,7 @@
         }
       }
       return { name: p.player, designation: p.designation,
-               won: normKey(p.player) === winnerKey,
+               won: winnerKeys.indexOf(normKey(p.player)) !== -1,
                post: post, ts: post ? String(post.ts || "") : "",
                serverIndex: si };
     });
@@ -577,10 +602,14 @@
     if (weekMode) {
       var winner = ((state.data || {}).weekWinners || {})[String(state.view)];
       if (winner && !list.some(function (p) { return p.won; })) {
+        /* ROUND 45 — one week may crown several winners: every appointed
+           name appears, in appointment order, each a full winner */
         html = '<div class="pcl-winline" role="note">' +
           '<span class="pcl-winline-cup">' + TROPHY_SVGS.g + '</span>' +
-          'WEEK ' + Number(state.view) + ' WINNER &#8212; ' +
-          esc(String(winner.name).toUpperCase()) + '</div>' + html;
+          'WEEK ' + Number(state.view) + ' WINNER' +
+          (winner.names.length > 1 ? "S" : "") + ' &#8212; ' +
+          winner.names.map(function (n) { return esc(String(n).toUpperCase()); })
+            .join(" &amp; ") + '</div>' + html;
       }
     }
     $("pclRows").innerHTML = html;

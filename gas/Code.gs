@@ -187,7 +187,7 @@ var HEADERS = [
   'Screenshot File', 'Screenshot Link',
   'Challenge URL', 'Notes',
   'Submission ID', 'Snapshot #', 'Raw JSON',
-  'Player Email', 'Challenge Entry'
+  'Player Email', 'Challenge Entry', 'Challenge Shots'
 ];
 /* 'Player Email' (col 30, appended last so no existing reader shifts) — the
  * participant's work email from their sign-in session, carried on every row
@@ -290,6 +290,8 @@ function doPostLocked_(e) {
     if (payload && payload.action === 'syncNow') return syncNow_(payload);
     if (payload && payload.action === 'awardChallenge') return awardChallenge_(payload);
     if (payload && payload.action === 'setAwardValue') return setAwardValue_(payload);
+    if (payload && payload.action === 'setWeekWinners') return setWeekWinners_(payload);
+    if (payload && payload.action === 'deleteEntry') return deleteEntry_(payload);
     if (payload && payload.action === 'setGate') return setGate_(payload);
     if (payload && payload.action === 'repairMediaIds') return repairMediaIds_(payload);
     if (payload && payload.action === 'listPfps') return listPfps_(payload);
@@ -313,6 +315,28 @@ function doPostLocked_(e) {
       // first-time field — a returning player's entry may omit it; the
       // designation already on file for this name is picked up further down
       // (needs the ledger index, which is built right after this block)
+    /* ROUND 45 — the work email IS the identity. A registered player may
+     * now submit with ONLY their email: any identity field they left empty
+     * is backfilled from the registration sheet (the same source the
+     * form's email lookup reads). Only an email we have never seen, sent
+     * with no name at all, has nothing to backfill from — that still
+     * refuses, asking for the name once. */
+    var myEmailPre = String(d.email || '').trim().toLowerCase();
+    if (myEmailPre && /^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(myEmailPre) &&
+        (!fullName || !manager || !designation)) {
+      var reg = registrationByEmail_(myEmailPre);
+      if (reg) {
+        if (!fullName) fullName = reg.name;
+        if (!manager) manager = reg.manager;
+        if (!designation) designation = reg.designation;
+        who = normName_(fullName);
+      }
+    }
+    if (!who && myEmailPre) {
+      return json_({ ok: false, error:
+        'We could not find a registration for ' + myEmailPre + ' yet — ' +
+        'type your full name once so the league knows who is scoring.' });
+    }
     var week = str_(d.challengeWeek);
     var challengeUrl = safeUrl_(d.challengeUrl);
     if (challengeUrl === null) {
@@ -521,6 +545,15 @@ function doPostLocked_(e) {
     var colWith = HEADERS.indexOf('Collab With') + 1;
     var colStatus = HEADERS.indexOf('Collab Status') + 1;
 
+    /* ROUND 45 — the screenshot challenges (W6 and friends): the form
+       uploads N evidence screenshots with the entry; they land in a
+       Challenge Shots Drive subfolder and their links ride THE challenge
+       row (col 32) and the week's own sheet tab. */
+    var wkNum = wkNumOfLabel_(week);
+    var chalShotsCsv = (wkNum && challengeUrl)
+      ? saveChallengeShots_(d.challengeShots, folder, id) : '';
+    var chalBatchIdx = -1;       // the batch post that IS the challenge
+
     batch.forEach(function (b, i) {
       var shot = fileAnswer_(b.p.analyticsScreenshot, folder,
                              id + '-p' + (i + 1));
@@ -553,6 +586,9 @@ function doPostLocked_(e) {
       // challenge). '' when no week was entered — plain regular posts.
       row['Challenge Entry'] =
         (chalKey && (b.mediaId || urlKey_(b.postUrl)) === chalKey) ? 'YES' : '';
+      if (row['Challenge Entry'] === 'YES') chalBatchIdx = i;
+      row['Challenge Shots'] = (row['Challenge Entry'] === 'YES')
+        ? chalShotsCsv : '';
       row['Notes'] = cellSafe_(notes);
       row['Claimed Views/Impressions'] = b.claimed;
       row['Projected Points'] = b.projected;
@@ -606,6 +642,7 @@ function doPostLocked_(e) {
     // the classic "regular post last week, challenge entry this week" case.
     // Stamp the newest matching prior row so the Screening Room's ENTRIES
     // tab still shows the real content. Never touches other players' rows.
+    var priorStampUrl = '';
     if (chalKey && week) {
       var chalMarked = batch.some(function (b) {
         return (b.mediaId || urlKey_(b.postUrl)) === chalKey;
@@ -618,11 +655,36 @@ function doPostLocked_(e) {
         if (chalPrior) {
           sheet.getRange(chalPrior.row, HEADERS.indexOf('Challenge Entry') + 1)
             .setValue('YES');
+          priorStampUrl = chalPrior.url || challengeUrl;
           logAdmin_(operatorOf_(payload) || fullName,
             'MARK', 'challenge-entry',
             'row ' + chalPrior.row + ' → ' + week + ' (Q4 link matched a ' +
             'prior upload; new rows rode unmarked)');
         }
+      }
+    }
+
+    /* ROUND 45 — the week's own sheet tab. Every week-based challenge gets
+       a page of its own (PCL-W1 … PCL-W10, created on demand), and every
+       challenge entry lands there as one clean row — the league reads a
+       week's contest straight from its tab instead of filtering the main
+       ledger by a duration. The awards keep their own PCL-Awards tab. */
+    if (wkNum) {
+      var chalUrlForTab = challengeUrl;
+      var chalRowUrl = '';
+      if (chalBatchIdx >= 0) {
+        chalRowUrl = batch[chalBatchIdx].postUrl;
+      } else if (priorStampUrl) {
+        chalRowUrl = priorStampUrl;
+      }
+      try {
+        var wtab = ensureWeekTab_(wkNum);
+        wtab.appendRow([new Date(), 'Challenge ' + wkNum, cellSafe_(fullName),
+                        cellSafe_(myEmail), cellSafe_(manager),
+                        cellSafe_(chalUrlForTab), cellSafe_(chalRowUrl),
+                        chalShotsCsv, cellSafe_(notes), id]);
+      } catch (werr) {
+        logAdmin_('system', 'WEEK-TAB-FAIL', 'PCL-W' + wkNum, String(werr));
       }
     }
 
@@ -759,6 +821,11 @@ function statsEndpoint_(p) {
     awards: (s.awards || []).map(function (a) {
       return { week: a.week, player: a.name, points: a.points, note: a.note };
     }),
+    /* ROUND 45 — the explicit winner appointment (the AWARDS tab's SAVE
+       WINNERS). The board renders THESE names — one week may crown several
+       winners, each scoring the same full value. Old consoles that don't
+       read it keep the award-derived fallback. */
+    weekWinners: readWeekWinners_(),
     gates: s.gates,            // the form reads the submission switches here
     generatedAt: new Date().toISOString()
   });
@@ -784,7 +851,8 @@ function ledgerEndpoint_(p) {
     rows: s.rows,
     log: recentLog_(150),
     gates: s.gates,           // submission switches → the SUBMISSIONS panel
-    awardValues: readAwardValues_()   // R44 — the per-week challenge award value
+    awardValues: readAwardValues_(),   // R44 — the per-week challenge award value
+    weekWinners: readWeekWinners_()    // R45 — the explicit winner appointment
   });
 }
 
@@ -911,6 +979,26 @@ function checklinkEndpoint_(p) {
     return reply_(p, { ok: true, checkable: true, taken: true,
                        uploader: uploader, uploaderEmail: uploaderEmail });
   }
+  /* ROUND 45 — the WEEK question, independent of the link: does THIS player
+     already hold a challenge entry for the week they picked? The form's
+     replace-or-cancel modal needs this before a second link replaces the
+     first ("you already uploaded a video for this challenge"). */
+  var askWk = wkNumOfLabel_(str_(p.week));
+  if (askWk && (who || myEmail)) {
+    var wRows = (index.chalByWeek && index.chalByWeek[askWk]) || [];
+    var hit = null;
+    wRows.forEach(function (r) {
+      if (hit) return;
+      var own = (who && normName_(r.name) === who) ||
+                (myEmail && r.playerEmail && r.playerEmail === myEmail);
+      if (own) hit = r;
+    });
+    if (hit) {
+      return reply_(p, { ok: true, checkable: true, taken: false,
+                         weekMine: true, weekMineUrl: hit.url || '',
+                         weekMineTs: hit.ts || '', weekMineWeek: askWk });
+    }
+  }
   return reply_(p, { ok: true, checkable: true, taken: false });
 }
 
@@ -1020,6 +1108,79 @@ function setAwardValue_(payload) {
             'weekly challenge award value');
   return json_({ ok: true, week: week, value: value,
                  awardValues: readAwardValues_() });
+}
+
+/** ROUND 45 — the per-week WINNER APPOINTMENT. The league may crown one
+ *  winner or several; every winner gets the SAME FULL award value (nothing
+ *  is ever divided). Stored as winner.week.<n> = "Name1|Name2|…" in Script
+ *  Properties (the gates' store) so every surface — leaderboard badges,
+ *  W tabs, the console's AWARDS tab — reads the same appointment. */
+function readWeekWinners_() {
+  var props = PropertiesService.getScriptProperties();
+  var out = {};
+  for (var w = 1; w <= LEAGUE_WEEKS; w++) {
+    var raw = props.getProperty('winner.week.' + w);
+    if (!raw) continue;
+    var names = String(raw).split('|').map(function (s) {
+      return str_(s).trim();
+    }).filter(function (s) { return s; });
+    if (names.length) out[String(w)] = names;
+  }
+  return out;
+}
+
+/** Admin POST action — {action:'setWeekWinners', adminKey, week,
+ *  winners:['Name One','Name Two']} (winners:[] or [''] clears). The
+ *  console's AWARDS tab passes the same names to awardChallenge_ so each
+ *  winner scores the FULL value; this action only owns the appointment. */
+function setWeekWinners_(payload) {
+  var err = checkAdmin_(payload.adminKey);
+  if (err) return json_({ ok: false, error: err });
+  var week = Number(payload.week);
+  if (!(week >= 1 && week <= LEAGUE_WEEKS)) {
+    return json_({ ok: false, error: 'Week must be 1-' + LEAGUE_WEEKS });
+  }
+  var names = (Array.isArray(payload.winners) ? payload.winners : [])
+    .map(function (s) { return str_(s).trim(); })
+    .filter(function (s) { return s; });
+  var props = PropertiesService.getScriptProperties();
+  if (names.length) {
+    props.setProperty('winner.week.' + week, names.join('|'));
+  } else {
+    props.deleteProperty('winner.week.' + week);
+  }
+  logAdmin_(operatorOf_(payload) || 'console', 'WINNER',
+            'W' + week + ' · ' + (names.length ? names.join(', ') : 'cleared'),
+            'weekly challenge winner appointment');
+  return json_({ ok: true, week: week, winners: names,
+                 weekWinners: readWeekWinners_() });
+}
+
+/** Admin POST action — {action:'deleteEntry', adminKey, sheetRow}. The
+ *  Control Room's answer to "I had to open the sheet to delete a dummy
+ *  entry": remove THE ledger row (one snapshot) and leave the trail in
+ *  the admin log. No player data is renumbered — Media ID history and
+ *  submission ids stay intact. */
+function deleteEntry_(payload) {
+  var err = checkAdmin_(payload.adminKey);
+  if (err) return json_({ ok: false, error: err });
+  var row = Number(payload.sheetRow);
+  if (!(row >= 2)) {
+    return json_({ ok: false, error: 'sheetRow must be a real data row (>= 2)' });
+  }
+  var sheet = getSheet_(true);
+  var lastRow = sheet.getLastRow();
+  if (row > lastRow) {
+    return json_({ ok: false, error: 'That row no longer exists (already removed?)' });
+  }
+  var who = str_(sheet.getRange(row, HEADERS.indexOf('Full Name') + 1).getValue());
+  var url = str_(sheet.getRange(row, HEADERS.indexOf('Post URL') + 1).getValue());
+  sheet.deleteRow(row);
+  logAdmin_(operatorOf_(payload) || 'console', 'ENTRY-REMOVED',
+            'row ' + row + ' · ' + (who || 'unknown') +
+            (url ? ' · ' + url.slice(0, 60) : ''),
+            'removed via the console (was a sheet edit before R45)');
+  return json_({ ok: true, removed: row });
 }
 
 /** ---------- SHEET LAYOUT: review-first reorder (one-shot) ---------- */
@@ -1208,6 +1369,8 @@ function collect_() {
         week: str_(r[c['Weekly Challenge']]),
         chalEntry: c['Challenge Entry'] !== undefined
           ? str_(r[c['Challenge Entry']]) : '',
+        chalShots: c['Challenge Shots'] !== undefined
+          ? str_(r[c['Challenge Shots']]) : '',
         challengeUrl: str_(r[c['Challenge URL']]),
         claimed: r[c['Claimed Views/Impressions']],
         projected: r[c['Projected Points']],
@@ -1814,7 +1977,8 @@ function urlKey_(url) {
  *  byKey  — Media ID / URL → [{row, name, snapshot, collabWith, status,
  *                             playerEmail, url, ts}]. */
 function ledgerIndex_(sheet) {
-  var out = { byKey: {}, subIds: {}, desigByName: {}, verifiedByName: {} };
+  var out = { byKey: {}, subIds: {}, desigByName: {}, verifiedByName: {},
+              chalByWeek: {} };   // R45 — week → this week's challenge rows
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return out;
   var vals = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
@@ -1831,6 +1995,24 @@ function ledgerIndex_(sheet) {
       if (dg) out.desigByName[who] = dg;
       var pv = c['Player Verified'] !== undefined ? str_(r[c['Player Verified']]) : '';
       if (pv) out.verifiedByName[who] = pv.toUpperCase() === 'VERIFIED';
+    }
+    /* R45 — the challenge index: rows marked Challenge Entry = YES, keyed
+       by the week they were FOR (1..10). checklink's weekMine leg and the
+       per-week sheet tabs both read this. */
+    if (c['Challenge Entry'] !== undefined &&
+        str_(r[c['Challenge Entry']]) === 'YES') {
+      var cw = wkNumOfLabel_(str_(r[c['Weekly Challenge']]));
+      if (cw) {
+        (out.chalByWeek[cw] = out.chalByWeek[cw] || []).push({
+          row: i + 2,
+          name: str_(r[c['Full Name']]),
+          playerEmail: c['Player Email'] !== undefined
+            ? str_(r[c['Player Email']]).trim().toLowerCase() : '',
+          url: str_(r[c['Post URL']]),
+          ts: r[c['Timestamp']] instanceof Date
+            ? r[c['Timestamp']].toISOString() : str_(r[c['Timestamp']])
+        });
+      }
     }
     var mid = str_(r[c['Media ID']]);
     var key = mid || urlKey_(r[c['Post URL']]);
@@ -2940,6 +3122,40 @@ function playerLookupByEmail_(p, email) {
   }
 }
 
+/** ROUND 45 — the registration lookup behind the email-is-identity ingest:
+ *  the newest row in the registration sheet for this email, as
+ *  {name, manager, designation} (or null). Same scan playerLookupByEmail_
+ *  runs, minus the photo/verified dressing. */
+function registrationByEmail_(email) {
+  try {
+    var sheet = getSheet_();
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) return null;
+    var c = {};
+    HEADERS.forEach(function (h, i) { c[h] = i; });
+    var eCol = c['Player Email'], nCol = c['Full Name'],
+        mCol = c['Reporting Manager'], dCol = c['Player Designation'],
+        tCol = c['Timestamp'];
+    if (eCol === undefined || nCol === undefined) return null;
+    var vals = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+    var best = null, bestTs = -1;
+    vals.forEach(function (r) {
+      if (str_(r[eCol]).trim().toLowerCase() !== email) return;
+      var name = str_(r[nCol]).trim();
+      if (!name) return;
+      var ts = r[tCol] instanceof Date ? r[tCol].getTime() : 0;
+      if (best && ts < bestTs) return;
+      best = { name: name,
+               manager: mCol !== undefined ? str_(r[mCol]).trim() : '',
+               designation: dCol !== undefined ? str_(r[dCol]).trim() : '' };
+      bestTs = ts;
+    });
+    return best;
+  } catch (err) {
+    return null;    // the lookup must never block an ingest
+  }
+}
+
 function playerPhotoEndpoint_(p) {
   // ROUND 42 — email first: a registered player typing just their work
   // email prefills the whole identity section. A typed NAME always wins
@@ -3540,6 +3756,59 @@ function saveFile_(file, folder, submissionId) {
                       DriveApp.Permission.VIEW);
   } catch (ignore) { /* domain policies may forbid — link still works for owner */ }
   return { name: file.name, url: stored.getUrl() };
+}
+
+/** ROUND 45 — challenge-evidence screenshots (the screenshot challenges:
+ *  W6 and any week the league designates). The form uploads up to six
+ *  images with the entry; each is saved into the "Challenge Shots"
+ *  subfolder named <submissionId>-cs<n>; the comma-joined links ride the
+ *  challenge row + the week's tab. A missing/oversized file never blocks
+ *  the entry — it just doesn't appear (the same never-block rule the
+ *  player photo follows). */
+var CHAL_SHOT_MAX = 6;
+function saveChallengeShots_(value, uploadsFolder, submissionId) {
+  try {
+    var files = Array.isArray(value) ? value : (value ? [value] : []);
+    if (!files.length) return '';
+    var parent = uploadsFolder || DriveApp.getRootFolder();
+    var it = parent.getFoldersByName('Challenge Shots');
+    var folder = it.hasNext() ? it.next() : parent.createFolder('Challenge Shots');
+    var urls = [];
+    for (var i = 0; i < files.length && urls.length < CHAL_SHOT_MAX; i++) {
+      var f = files[i];
+      if (!f || typeof f.content !== 'string' || !f.content) continue;
+      if (f.type && !/^image\//i.test(f.type)) continue;
+      var bytes = Utilities.base64Decode(f.content.split(',')[1] || '');
+      if (!bytes.length || bytes.length > MAX_FILE_MB * 1024 * 1024) continue;
+      var saved = saveFile_({ name: f.name || ('cs' + (i + 1) + '.png'),
+                              type: f.type, content: f.content },
+                            folder, submissionId + '-cs' + (i + 1));
+      if (saved && saved.url) urls.push(saved.url);
+    }
+    return urls.join(', ');
+  } catch (ignore) {
+    return '';     // evidence problems never block a submission
+  }
+}
+
+/** ROUND 45 — one sheet tab per week-based challenge (PCL-W1 … PCL-W10),
+ *  created on demand. The league reads a week's contest straight from its
+ *  tab; awards live in PCL-Awards. */
+var WEEK_TAB_HEADERS = ['Timestamp', 'Challenge', 'Player', 'Player Email',
+                        'Reporting Manager', 'Challenge URL', 'Post URL',
+                        'Challenge Shots', 'Notes', 'Submission ID'];
+function ensureWeekTab_(w) {
+  var name = 'PCL-W' + Number(w);
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(WEEK_TAB_HEADERS);
+    sheet.setFrozenRows(1);
+    logAdmin_('system', 'WEEK-TAB-CREATED', name,
+              'auto-created for the week challenge entries');
+  }
+  return sheet;
 }
 
 function getDriveFolder_() {

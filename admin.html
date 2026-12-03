@@ -31,7 +31,7 @@
 
   <!-- Shared pixel design system + admin console components -->
   <link rel="stylesheet" href="css/theme.css" />
-  <link rel="stylesheet" href="css/admin.css?v=20261105b" />
+  <link rel="stylesheet" href="css/admin.css?v=20261106a" />
 </head>
 <body>
   <!-- Arcade marquee: the PCL logo's native dark band, both themes.
@@ -100,6 +100,8 @@
                   role="tab">PLAYERS</button>
           <button type="button" class="pcl-vbtn" data-tab="reports"
                   role="tab">REPORTS</button>
+          <button type="button" class="pcl-vbtn" data-tab="awards"
+                  role="tab" title="Weekly challenge award values, winners and rewards">AWARDS</button>
           <button type="button" class="pcl-vbtn" data-tab="audit"
                   role="tab">AUDIT</button>
           <button type="button" class="pcl-vbtn" data-tab="log"
@@ -227,6 +229,23 @@
           <div class="pcl-pfp-grid" id="pfpGrid"></div>
           <p class="pcl-empty" id="pfpEmpty" hidden>No photos on file yet —
             the grid fills as participants upload.</p>
+        </div>
+      </section>
+
+      <!-- ============ TAB 3b · AWARDS (ROUND 45) ======================== -->
+      <section id="tabAwards" class="pcl-tab" hidden>
+        <div class="pcl-panel">
+          <h2 class="pcl-panel-title">Weekly Challenge Awards</h2>
+          <p class="pcl-hint">The award system lives HERE (it never belonged
+            in Reports). Per week: SET the award value once, type the
+            winner(s) — several are allowed — and SAVE. Every winner gets
+            the <b>same FULL value</b>; nothing is ever divided. Winners
+            appear everywhere at once: the leaderboard badges, the W tabs
+            and the Weekly Windows table. Tick the give-box to score each
+            winner the full value in the same write. Rewards land on the
+            PCL-Awards sheet; each week's entries live on their own
+            PCL-W&lt;n&gt; tab in the ledger.</p>
+          <div class="pcl-awardcards" id="awardsGrid"></div>
         </div>
       </section>
 
@@ -444,8 +463,18 @@
 
           <p class="pcl-rv-note" id="rvNote">Edits are staged — hit SAVE
             CHANGES in the bar below to write them to the ledger.</p>
+          <!-- ROUND 45 — the evidence shots (challenge entries of the
+               screenshot challenges), full-size for scrutiny -->
+          <div class="pcl-rv-chalshots" id="rvChalShots" hidden>
+            <p class="pcl-label">Challenge screenshots</p>
+            <div class="pcl-rv-chalgrid" id="rvChalGrid"></div>
+          </div>
           <button type="button" class="pcl-btn pcl-btn--primary pcl-rv-stage" id="rvStageBtn">
             STAGE THIS ROW
+          </button>
+          <button type="button" class="pcl-btn pcl-rv-remove" id="rvRemoveBtn"
+                  title="Delete this ledger row entirely (logged in the admin log)">
+            REMOVE THIS ROW
           </button>
         </div>
       </div>
@@ -473,6 +502,6 @@
   </div>
 
   <script src="js/gas-endpoint.js?v=20261027c"></script>
-  <script src="js/admin.js?v=20261105b"></script>
+  <script src="js/admin.js?v=20261106a"></script>
 </body>
 </html>
